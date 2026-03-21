@@ -507,120 +507,120 @@ def evaluate_s2_signal(
         filter_reached="SIGNAL_FIRED",
         candidate_levels_checked=n_levels,
     )
-```
-
----
-
-**C. Verification Checklist**
-```
-IMPORT
-□ python -c "from strategies.s2_mvs import (evaluate_s2_signal, S2Signal,
-             S2EvaluationResult, S2BarData, S2Indicators,
-             REJECTION_INVALID_TRADE_STRUCTURE)" — no errors.
-□ Old constant REJECTION_INVALID_STOP does not exist anywhere in the file:
-  grep "REJECTION_INVALID_STOP" strategies/s2_mvs.py → zero matches.
-□ Old value "INVALID_STOP_BELOW_ENTRY" does not exist in the file:
-  grep "INVALID_STOP_BELOW_ENTRY" strategies/s2_mvs.py → zero matches.
-□ Only these harness module imports:
-    from config.params import S2Params
-    from detectors.support import SupportLevel
-  grep for other harness module imports → zero matches.
-
-RENAMED CONSTANT
-□ REJECTION_INVALID_TRADE_STRUCTURE == "INVALID_SHORT_TRADE_STRUCTURE"
-□ Both the constant name and value reflect both invalid cases.
-□ All usages inside the file use REJECTION_INVALID_TRADE_STRUCTURE
-  (no hardcoded string "INVALID_STOP_BELOW_ENTRY" anywhere).
-
-None GUARD ON active_levels
-□ evaluate_s2_signal(bar, indicators, regime, active_levels=None, params)
-  raises ValueError with "None" in the message.
-□ evaluate_s2_signal(bar, indicators, regime, active_levels=[], params)
-  does NOT raise — proceeds to REJECTION_NO_ACTIVE_LEVELS.
-
-S2Indicators — relative_volume REMOVED
-□ S2Indicators has exactly two fields: atr_14 and volume_sma_20.
-□ Constructing S2Indicators(atr_14=2.0, volume_sma_20=1000.0) succeeds.
-□ S2Indicators does NOT accept a relative_volume argument:
-  S2Indicators(atr_14=2.0, volume_sma_20=1000.0, relative_volume=1.5)
-  raises TypeError.
-□ grep "relative_volume" strategies/s2_mvs.py:
-  The only occurrence is in S2Signal.volume_ratio_at_entry computation
-  (which is computed internally, not from a relative_volume field).
-  Actually: grep should return zero results for "relative_volume" since
-  the field is gone and the local variable is named volume_ratio_at_entry.
-  → zero matches for "relative_volume".
-
-S2BarData — MINIMAL SHAPE
-□ S2BarData has exactly four fields: bar_index, timestamp, close_price, volume.
-□ Constructing S2BarData(bar_index=100, timestamp=<dt>,
-                          close_price=100.0, volume=5000.0) succeeds.
-□ S2BarData does NOT accept open_price, high_price, or low_price:
-  S2BarData(..., open_price=99.0) raises TypeError.
-□ S2BarData docstring explains why open/high/low are excluded (not accident).
-
-MISLEADING STOP EXPLANATION ABSENT
-□ The phrase "entry already very extended below level" does not appear
-  in the file.
-□ The phrase "stop nearly unreachable" does not appear in the file.
-□ Step 7 docstring states only the two exact validity rules.
-
-TIE-LOGGING CLAIM ABSENT
-□ The phrase "logged" does not appear in the _select_best_level docstring.
-□ _select_best_level docstring does not claim any behavior beyond selection.
-
-REJECTION SEMANTICS — DOCSTRING PRECISION
-□ S2EvaluationResult docstring includes the phrase "deepest filter reached
-  by at least one candidate level".
-□ evaluate_s2_signal docstring Step 5 says "at least one level passed
-  breakdown" for VOLUME_FILTER_FAILED.
-□ Neither docstring claims the rejection reason describes ALL levels.
-
-BEHAVIORAL CORRECTNESS (unchanged from prior checklist)
-□ active_levels=[], valid indicators: REJECTION_NO_ACTIVE_LEVELS.
-□ close=99.6, level=100.0, threshold=0.003: breakdown passes (99.6 < 99.7).
-□ close=99.7, level=100.0: 99.7 < 99.7 is False → breakdown fails.
-□ low=98 but close=100.5: breakdown fails (close-only rule).
-□ All levels fail breakdown → REJECTION_BREAKDOWN_NOT_CONFIRMED,
-  filter_reached='BREAKDOWN'.
-□ One level passes breakdown, volume fails → REJECTION_VOLUME_FILTER_FAILED,
-  filter_reached='VOLUME'.
-□ stop_price <= entry_price → REJECTION_INVALID_TRADE_STRUCTURE,
-  filter_reached='STOP_VALIDATION'.
-□ target_price >= entry_price → REJECTION_INVALID_TRADE_STRUCTURE,
-  filter_reached='STOP_VALIDATION'.
-□ Both stop and target violations in same call → same rejection
-  (first condition `stop_price <= entry_price or target_price >= entry_price`).
-
-STOP/TARGET COMPUTATION
-□ level=100.0, atr=2.0, stop_atr_mult=0.5:
-  stop = 100.0 + 0.5*2.0 = 101.0 (ABOVE entry for short).
-□ entry=99.5, atr=2.0, target_atr_mult=2.0:
-  target = 99.5 - 2.0*2.0 = 95.5 (BELOW entry for short).
-□ stop_distance   = 101.0 - 99.5 = 1.5 (positive).
-□ target_distance = 99.5  - 95.5 = 4.0 (positive).
-□ planned_r_ratio = 4.0 / 1.5 ≈ 2.667.
-
-VOLUME RATIO COMPUTED INTERNALLY
-□ volume=3000, volume_sma_20=2000:
-  result.signal.volume_ratio_at_entry == 1.5.
-□ volume_sma_20=0.0 (degenerate):
-  result.signal.volume_ratio_at_entry == float('nan').
-
-SIGNAL_FIRED ONLY ON SUCCESS
-□ No path sets filter_reached='SIGNAL_FIRED' when signal is None.
-  grep 'SIGNAL_FIRED' strategies/s2_mvs.py:
-  Occurrences only in: constant definition, signal_reason assignment,
-  filter_reached of final return. None co-located with signal=None.
-
-LEVEL SELECTION
-□ Two candidates: (touch_count=5, last_touch_bar=50) vs (touch_count=3, last=80):
-  Selected has touch_count=5.
-□ Two candidates: (touch_count=4, last=40) vs (touch_count=4, last=60):
-  Selected has last_touch_bar=60.
-□ Single candidate: returned directly.
-
-PURE FUNCTION
-□ Calling evaluate_s2_signal twice with identical inputs → identical output.
-□ active_levels list is not modified by evaluate_s2_signal().
-□ No module-level mutable state in the file.
+#```
+#
+#---
+#
+#**C. Verification Checklist**
+#```
+#IMPORT
+#□ python -c "from strategies.s2_mvs import (evaluate_s2_signal, S2Signal,
+#             S2EvaluationResult, S2BarData, S2Indicators,
+#             REJECTION_INVALID_TRADE_STRUCTURE)" — no errors.
+#□ Old constant REJECTION_INVALID_STOP does not exist anywhere in the file:
+#  grep "REJECTION_INVALID_STOP" strategies/s2_mvs.py → zero matches.
+#□ Old value "INVALID_STOP_BELOW_ENTRY" does not exist in the file:
+#  grep "INVALID_STOP_BELOW_ENTRY" strategies/s2_mvs.py → zero matches.
+#□ Only these harness module imports:
+#    from config.params import S2Params
+#    from detectors.support import SupportLevel
+#  grep for other harness module imports → zero matches.
+#
+#RENAMED CONSTANT
+#□ REJECTION_INVALID_TRADE_STRUCTURE == "INVALID_SHORT_TRADE_STRUCTURE"
+#□ Both the constant name and value reflect both invalid cases.
+#□ All usages inside the file use REJECTION_INVALID_TRADE_STRUCTURE
+#  (no hardcoded string "INVALID_STOP_BELOW_ENTRY" anywhere).
+#
+#None GUARD ON active_levels
+#□ evaluate_s2_signal(bar, indicators, regime, active_levels=None, params)
+#  raises ValueError with "None" in the message.
+#□ evaluate_s2_signal(bar, indicators, regime, active_levels=[], params)
+#  does NOT raise — proceeds to REJECTION_NO_ACTIVE_LEVELS.
+#
+#S2Indicators — relative_volume REMOVED
+#□ S2Indicators has exactly two fields: atr_14 and volume_sma_20.
+#□ Constructing S2Indicators(atr_14=2.0, volume_sma_20=1000.0) succeeds.
+#□ S2Indicators does NOT accept a relative_volume argument:
+#  S2Indicators(atr_14=2.0, volume_sma_20=1000.0, relative_volume=1.5)
+#  raises TypeError.
+#□ grep "relative_volume" strategies/s2_mvs.py:
+#  The only occurrence is in S2Signal.volume_ratio_at_entry computation
+#  (which is computed internally, not from a relative_volume field).
+#  Actually: grep should return zero results for "relative_volume" since
+#  the field is gone and the local variable is named volume_ratio_at_entry.
+#  → zero matches for "relative_volume".
+#
+#S2BarData — MINIMAL SHAPE
+#□ S2BarData has exactly four fields: bar_index, timestamp, close_price, volume.
+#□ Constructing S2BarData(bar_index=100, timestamp=<dt>,
+#                          close_price=100.0, volume=5000.0) succeeds.
+#□ S2BarData does NOT accept open_price, high_price, or low_price:
+#  S2BarData(..., open_price=99.0) raises TypeError.
+#□ S2BarData docstring explains why open/high/low are excluded (not accident).
+#
+#MISLEADING STOP EXPLANATION ABSENT
+#□ The phrase "entry already very extended below level" does not appear
+#  in the file.
+#□ The phrase "stop nearly unreachable" does not appear in the file.
+#□ Step 7 docstring states only the two exact validity rules.
+#
+#TIE-LOGGING CLAIM ABSENT
+#□ The phrase "logged" does not appear in the _select_best_level docstring.
+#□ _select_best_level docstring does not claim any behavior beyond selection.
+#
+#REJECTION SEMANTICS — DOCSTRING PRECISION
+#□ S2EvaluationResult docstring includes the phrase "deepest filter reached
+#  by at least one candidate level".
+#□ evaluate_s2_signal docstring Step 5 says "at least one level passed
+#  breakdown" for VOLUME_FILTER_FAILED.
+#□ Neither docstring claims the rejection reason describes ALL levels.
+#
+#BEHAVIORAL CORRECTNESS (unchanged from prior checklist)
+#□ active_levels=[], valid indicators: REJECTION_NO_ACTIVE_LEVELS.
+#□ close=99.6, level=100.0, threshold=0.003: breakdown passes (99.6 < 99.7).
+#□ close=99.7, level=100.0: 99.7 < 99.7 is False → breakdown fails.
+#□ low=98 but close=100.5: breakdown fails (close-only rule).
+#□ All levels fail breakdown → REJECTION_BREAKDOWN_NOT_CONFIRMED,
+#  filter_reached='BREAKDOWN'.
+#□ One level passes breakdown, volume fails → REJECTION_VOLUME_FILTER_FAILED,
+#  filter_reached='VOLUME'.
+#□ stop_price <= entry_price → REJECTION_INVALID_TRADE_STRUCTURE,
+#  filter_reached='STOP_VALIDATION'.
+#□ target_price >= entry_price → REJECTION_INVALID_TRADE_STRUCTURE,
+#  filter_reached='STOP_VALIDATION'.
+#□ Both stop and target violations in same call → same rejection
+#  (first condition `stop_price <= entry_price or target_price >= entry_price`).
+#
+#STOP/TARGET COMPUTATION
+#□ level=100.0, atr=2.0, stop_atr_mult=0.5:
+#  stop = 100.0 + 0.5*2.0 = 101.0 (ABOVE entry for short).
+#□ entry=99.5, atr=2.0, target_atr_mult=2.0:
+#  target = 99.5 - 2.0*2.0 = 95.5 (BELOW entry for short).
+#□ stop_distance   = 101.0 - 99.5 = 1.5 (positive).
+#□ target_distance = 99.5  - 95.5 = 4.0 (positive).
+#□ planned_r_ratio = 4.0 / 1.5 ≈ 2.667.
+#
+#VOLUME RATIO COMPUTED INTERNALLY
+#□ volume=3000, volume_sma_20=2000:
+#  result.signal.volume_ratio_at_entry == 1.5.
+#□ volume_sma_20=0.0 (degenerate):
+#  result.signal.volume_ratio_at_entry == float('nan').
+#
+#SIGNAL_FIRED ONLY ON SUCCESS
+#□ No path sets filter_reached='SIGNAL_FIRED' when signal is None.
+#  grep 'SIGNAL_FIRED' strategies/s2_mvs.py:
+#  Occurrences only in: constant definition, signal_reason assignment,
+#  filter_reached of final return. None co-located with signal=None.
+#
+#LEVEL SELECTION
+#□ Two candidates: (touch_count=5, last_touch_bar=50) vs (touch_count=3, last=80):
+#  Selected has touch_count=5.
+#□ Two candidates: (touch_count=4, last=40) vs (touch_count=4, last=60):
+#  Selected has last_touch_bar=60.
+#□ Single candidate: returned directly.
+#
+#PURE FUNCTION
+#□ Calling evaluate_s2_signal twice with identical inputs → identical output.
+#□ active_levels list is not modified by evaluate_s2_signal().
+#□ No module-level mutable state in the file.

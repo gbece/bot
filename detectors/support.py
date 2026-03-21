@@ -651,133 +651,133 @@ DETECTOR_CONVENTIONS: dict[str, str] = {
         "One-to-one greedy matching ordered by bar_index then level_price."
     ),
 }
-```
-
----
-
-**F. Key Design Decisions and Assumptions**
-
-**Greedy price-sorted sweep over union-find.** The greedy sweep is simpler, fully deterministic in its clustering behavior, and easier to audit: all members of a cluster are guaranteed to be within `touch_tolerance_pct` of the lowest-priced anchor. Union-find can silently create clusters spanning more than `touch_tolerance_pct` through transitive connections. The greedy approach produces smaller, more conservative clusters, which means fewer false levels.
-
-**Bounce confirmation discards touches near the end of the slice.** A touch at bar j where j + `min_bars_between_touches` > `last_bar_in_slice` is discarded. This is correct behavior: we cannot verify that price bounced if the post-touch bars are in the future (bar i or later). This means very recent touches in the 60-bar window are systematically excluded from Variant A levels — which is conservative and appropriate.
-
-**Both detectors receive a slice, not the full DataFrame.** The engine controls the exact slice passed to the detector, enforcing the `[i-lookback, i-1]` boundary. The detector never knows what `i` is — it only sees the slice it receives. This structural separation prevents any accidental lookahead at the detector level.
-
-**`BreakdownSignal` is frozen.** Overlap comparison only needs identity, not mutability. A frozen dataclass is also hashable, enabling set-based deduplication if needed in future diagnostic code.
-
-**ATR imported from `indicators.volatility`.** The only external harness import. The alternative — reimplementing ATR inline — would create a divergent copy that could behave differently from the canonical version, making debugging harder. One implementation, used everywhere.
-
----
-
-**G. Verification Checklist Before Proceeding to Step 10**
-```
-IMPORT
-□ python -c "from detectors.support import (detect_support_levels_variant_a,
-             detect_support_levels_variant_b, compute_detector_overlap,
-             SupportLevel, BreakdownSignal)" — no errors.
-□ Only these harness module imports exist:
-    from config.params import DetectorAParams, DetectorBParams
-    from indicators.volatility import compute_atr
-  grep for other harness imports → zero matches.
-
-VARIANT B — LOOKAHEAD BOUNDARY (CRITICAL TEST: TEST-S2-01)
-□ Build a 10-bar slice (absolute indices [0..9]).
-  With pivot_window=5, half_window=2:
-  Valid pivot center positions: range(2, 8) = [2,3,4,5,6,7]
-  Last valid center position: 7 → absolute bar 7.
-  Right-side confirmation: bars 8 and 9 (i-1=9) ✓.
-  Bar 10 (= bar i) is NEVER accessed.
-□ Verify programmatically: no bar with index >= len(bars_slice) is accessed
-  when iterating pivot centers.
-□ A pivot at position 8 (from a 10-bar slice) is NOT returned.
-  slice_index_list[8] would have right side needing slice_index_list[10]
-  which doesn't exist. range(2, 10-2)=range(2,8) excludes position 8. ✓
-
-VARIANT A — DEBOUNCE
-□ Cluster with touch bars [100, 101, 103, 110]:
-  min_bars_between_touches=3:
-  kept=[100] → 101: 101-100=1 < 3, skip → 103: 103-100=3 >= 3, keep
-  → 110: 110-103=7 >= 3, keep → kept=[100,103,110] (3 touches)
-
-VARIANT A — BOUNCE CONFIRMATION DISCARDS NEAR-END TOUCH
-□ Touch at bar 58 in a 60-bar slice (bars 0..59):
-  bounce_end = 58 + 3 = 61 > 59 (last bar) → discarded.
-□ Touch at bar 56 in a 60-bar slice:
-  bounce_end = 56 + 3 = 59 = last bar → NOT discarded (bounce window available).
-
-VARIANT A — ATR NaN TOUCH DISCARDED
-□ Touch at bar 2 in a 15-bar slice with ATR period 14:
-  ATR at bar 2 is NaN (warmup) → touch discarded.
-
-VARIANT A — BOUNCE CONFIRMATION LOGIC
-□ touch_low = 100.0, atr = 2.0, min_bounce_atr_multiplier = 1.0:
-  required_close = 100.0 + 1.0 * 2.0 = 102.0.
-  Highest close in bounce window = 102.5 >= 102.0 → confirmed.
-  Highest close in bounce window = 101.9 < 102.0 → discarded.
-
-VARIANT A — LEVEL PRICE IS MEDIAN OF TOUCH LOWS
-□ Confirmed touch lows = [99.5, 100.0, 100.2]:
-  median = 100.0.
-  result.level_price == 100.0
-
-VARIANT B — PIVOT DETECTION CORRECTNESS
-□ lows = [102, 104, 98, 104, 103] (bars 0..4):
-  Window for bar 2: [102, 104, 98, 104, 103]. min=98 at bar 2. ✓ pivot at bar 2.
-□ Flat lows = [100, 100, 100, 100, 100]:
-  All bars tie for minimum. Bars 2 (only valid center in range(2,3)) is a pivot.
-
-VARIANT B — LEVEL PRICE IS LOWEST PIVOT IN GROUP
-□ Pivots in a group: [100.0, 99.5, 100.2]:
-  level_price = 99.5 (minimum).
-
-VARIANT B — MINIMUM SLICE SIZE
-□ bars_slice with fewer than pivot_window (5) bars → returns [].
-
-VARIANT A — MINIMUM SLICE SIZE
-□ bars_slice with fewer than min_touch_count (3) bars → returns [].
-
-DETECTOR INDEPENDENCE
-□ detect_support_levels_variant_a and detect_support_levels_variant_b
-  do not share any mutable state. Calling one does not affect the other.
-
-PURE FUNCTION
-□ Call detect_support_levels_variant_a twice with identical input → identical output.
-□ Call detect_support_levels_variant_b twice with identical input → identical output.
-□ Input bars_slice is not mutated by either detector.
-
-compute_detector_overlap — BASIC CORRECTNESS
-□ signals_a = [BreakdownSignal(bar_index=100, level_price=40000.0, detector_variant='A')]
-  signals_b = [BreakdownSignal(bar_index=100, level_price=40150.0, detector_variant='B')]
-  proximity = |40000 - 40150| / 40000 = 0.00375 <= 0.005 → match.
-  n_shared=1, n_unique_a=0, n_unique_b=0, overlap_rate=1.0.
-
-□ signals_a = [BreakdownSignal(100, 40000.0, 'A')]
-  signals_b = [BreakdownSignal(100, 40300.0, 'B')]
-  proximity = 300/40000 = 0.0075 > 0.005 → no match.
-  n_shared=0, overlap_rate=0.0, flag='DETECTOR_DEPENDENT'.
-
-□ Different bar_index: signals on bar 100 (A) and bar 101 (B) → n_shared=0.
-
-compute_detector_overlap — ONE-TO-ONE MATCHING
-□ signals_a = [BreakdownSignal(100, 40000.0, 'A'), BreakdownSignal(100, 40000.0, 'A')]
-  signals_b = [BreakdownSignal(100, 40000.0, 'B')]
-  Only one B signal exists → n_shared=1 (not 2).
-
-compute_detector_overlap — BOTH EMPTY
-□ compute_detector_overlap([], []) →
-  n_shared=0, overlap_rate=NaN, flag='DETECTOR_STABLE'.
-
-compute_detector_overlap — OVERLAP FLAG THRESHOLDS
-□ overlap_rate=0.75 → flag='DETECTOR_STABLE'
-□ overlap_rate=0.60 → flag='MODERATELY_DETECTOR_DEPENDENT'
-□ overlap_rate=0.40 → flag='DETECTOR_DEPENDENT'
-
-SupportLevel DATACLASS
-□ touch_bar_indices defaults to empty list (not shared mutable default).
-  a = SupportLevel(100.0, 3, 10, 50, 'A')
-  b = SupportLevel(100.0, 3, 10, 50, 'A')
-  a.touch_bar_indices.append(99)
-  b.touch_bar_indices == []  (not affected by mutation of a)
-
-OVERLAP_LEVEL_PROXIMITY_PCT
-□ OVERLAP_LEVEL_PROXIMITY_PCT == 0.005 (module-level constant, not a parameter).
+#```
+#
+#---
+#
+#**F. Key Design Decisions and Assumptions**
+#
+#**Greedy price-sorted sweep over union-find.** The greedy sweep is simpler, fully deterministic in its clustering behavior, and easier to audit: all members of a cluster are guaranteed to be within `touch_tolerance_pct` of the lowest-priced anchor. Union-find can silently create clusters spanning more than `touch_tolerance_pct` through transitive connections. The greedy approach produces smaller, more conservative clusters, which means fewer false levels.
+#
+#**Bounce confirmation discards touches near the end of the slice.** A touch at bar j where j + `min_bars_between_touches` > `last_bar_in_slice` is discarded. This is correct behavior: we cannot verify that price bounced if the post-touch bars are in the future (bar i or later). This means very recent touches in the 60-bar window are systematically excluded from Variant A levels — which is conservative and appropriate.
+#
+#**Both detectors receive a slice, not the full DataFrame.** The engine controls the exact slice passed to the detector, enforcing the `[i-lookback, i-1]` boundary. The detector never knows what `i` is — it only sees the slice it receives. This structural separation prevents any accidental lookahead at the detector level.
+#
+#**`BreakdownSignal` is frozen.** Overlap comparison only needs identity, not mutability. A frozen dataclass is also hashable, enabling set-based deduplication if needed in future diagnostic code.
+#
+#**ATR imported from `indicators.volatility`.** The only external harness import. The alternative — reimplementing ATR inline — would create a divergent copy that could behave differently from the canonical version, making debugging harder. One implementation, used everywhere.
+#
+#---
+#
+#**G. Verification Checklist Before Proceeding to Step 10**
+#```
+#IMPORT
+#□ python -c "from detectors.support import (detect_support_levels_variant_a,
+#             detect_support_levels_variant_b, compute_detector_overlap,
+#             SupportLevel, BreakdownSignal)" — no errors.
+#□ Only these harness module imports exist:
+#    from config.params import DetectorAParams, DetectorBParams
+#    from indicators.volatility import compute_atr
+#  grep for other harness imports → zero matches.
+#
+#VARIANT B — LOOKAHEAD BOUNDARY (CRITICAL TEST: TEST-S2-01)
+#□ Build a 10-bar slice (absolute indices [0..9]).
+#  With pivot_window=5, half_window=2:
+#  Valid pivot center positions: range(2, 8) = [2,3,4,5,6,7]
+#  Last valid center position: 7 → absolute bar 7.
+#  Right-side confirmation: bars 8 and 9 (i-1=9) ✓.
+#  Bar 10 (= bar i) is NEVER accessed.
+#□ Verify programmatically: no bar with index >= len(bars_slice) is accessed
+#  when iterating pivot centers.
+#□ A pivot at position 8 (from a 10-bar slice) is NOT returned.
+#  slice_index_list[8] would have right side needing slice_index_list[10]
+#  which doesn't exist. range(2, 10-2)=range(2,8) excludes position 8. ✓
+#
+#VARIANT A — DEBOUNCE
+#□ Cluster with touch bars [100, 101, 103, 110]:
+#  min_bars_between_touches=3:
+#  kept=[100] → 101: 101-100=1 < 3, skip → 103: 103-100=3 >= 3, keep
+#  → 110: 110-103=7 >= 3, keep → kept=[100,103,110] (3 touches)
+#
+#VARIANT A — BOUNCE CONFIRMATION DISCARDS NEAR-END TOUCH
+#□ Touch at bar 58 in a 60-bar slice (bars 0..59):
+#  bounce_end = 58 + 3 = 61 > 59 (last bar) → discarded.
+#□ Touch at bar 56 in a 60-bar slice:
+#  bounce_end = 56 + 3 = 59 = last bar → NOT discarded (bounce window available).
+#
+#VARIANT A — ATR NaN TOUCH DISCARDED
+#□ Touch at bar 2 in a 15-bar slice with ATR period 14:
+#  ATR at bar 2 is NaN (warmup) → touch discarded.
+#
+#VARIANT A — BOUNCE CONFIRMATION LOGIC
+#□ touch_low = 100.0, atr = 2.0, min_bounce_atr_multiplier = 1.0:
+#  required_close = 100.0 + 1.0 * 2.0 = 102.0.
+#  Highest close in bounce window = 102.5 >= 102.0 → confirmed.
+#  Highest close in bounce window = 101.9 < 102.0 → discarded.
+#
+#VARIANT A — LEVEL PRICE IS MEDIAN OF TOUCH LOWS
+#□ Confirmed touch lows = [99.5, 100.0, 100.2]:
+#  median = 100.0.
+#  result.level_price == 100.0
+#
+#VARIANT B — PIVOT DETECTION CORRECTNESS
+#□ lows = [102, 104, 98, 104, 103] (bars 0..4):
+#  Window for bar 2: [102, 104, 98, 104, 103]. min=98 at bar 2. ✓ pivot at bar 2.
+#□ Flat lows = [100, 100, 100, 100, 100]:
+#  All bars tie for minimum. Bars 2 (only valid center in range(2,3)) is a pivot.
+#
+#VARIANT B — LEVEL PRICE IS LOWEST PIVOT IN GROUP
+#□ Pivots in a group: [100.0, 99.5, 100.2]:
+#  level_price = 99.5 (minimum).
+#
+#VARIANT B — MINIMUM SLICE SIZE
+#□ bars_slice with fewer than pivot_window (5) bars → returns [].
+#
+#VARIANT A — MINIMUM SLICE SIZE
+#□ bars_slice with fewer than min_touch_count (3) bars → returns [].
+#
+#DETECTOR INDEPENDENCE
+#□ detect_support_levels_variant_a and detect_support_levels_variant_b
+#  do not share any mutable state. Calling one does not affect the other.
+#
+#PURE FUNCTION
+#□ Call detect_support_levels_variant_a twice with identical input → identical output.
+#□ Call detect_support_levels_variant_b twice with identical input → identical output.
+#□ Input bars_slice is not mutated by either detector.
+#
+#compute_detector_overlap — BASIC CORRECTNESS
+#□ signals_a = [BreakdownSignal(bar_index=100, level_price=40000.0, detector_variant='A')]
+#  signals_b = [BreakdownSignal(bar_index=100, level_price=40150.0, detector_variant='B')]
+#  proximity = |40000 - 40150| / 40000 = 0.00375 <= 0.005 → match.
+#  n_shared=1, n_unique_a=0, n_unique_b=0, overlap_rate=1.0.
+#
+#□ signals_a = [BreakdownSignal(100, 40000.0, 'A')]
+#  signals_b = [BreakdownSignal(100, 40300.0, 'B')]
+#  proximity = 300/40000 = 0.0075 > 0.005 → no match.
+#  n_shared=0, overlap_rate=0.0, flag='DETECTOR_DEPENDENT'.
+#
+#□ Different bar_index: signals on bar 100 (A) and bar 101 (B) → n_shared=0.
+#
+#compute_detector_overlap — ONE-TO-ONE MATCHING
+#□ signals_a = [BreakdownSignal(100, 40000.0, 'A'), BreakdownSignal(100, 40000.0, 'A')]
+#  signals_b = [BreakdownSignal(100, 40000.0, 'B')]
+#  Only one B signal exists → n_shared=1 (not 2).
+#
+#compute_detector_overlap — BOTH EMPTY
+#□ compute_detector_overlap([], []) →
+#  n_shared=0, overlap_rate=NaN, flag='DETECTOR_STABLE'.
+#
+#compute_detector_overlap — OVERLAP FLAG THRESHOLDS
+#□ overlap_rate=0.75 → flag='DETECTOR_STABLE'
+#□ overlap_rate=0.60 → flag='MODERATELY_DETECTOR_DEPENDENT'
+#□ overlap_rate=0.40 → flag='DETECTOR_DEPENDENT'
+#
+#SupportLevel DATACLASS
+#□ touch_bar_indices defaults to empty list (not shared mutable default).
+#  a = SupportLevel(100.0, 3, 10, 50, 'A')
+#  b = SupportLevel(100.0, 3, 10, 50, 'A')
+#  a.touch_bar_indices.append(99)
+#  b.touch_bar_indices == []  (not affected by mutation of a)
+#
+#OVERLAP_LEVEL_PROXIMITY_PCT
+#□ OVERLAP_LEVEL_PROXIMITY_PCT == 0.005 (module-level constant, not a parameter).

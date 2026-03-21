@@ -349,131 +349,131 @@ VOLATILITY_CONVENTIONS: dict[str, str] = {
         "matches any specific charting platform without independent verification."
     ),
 }
-```
-
----
-
-**C. Verification Checklist**
-```
-IMPORT
-□ python -c "from indicators.volatility import compute_atr" — no errors.
-□ grep for harness module imports in indicators/volatility.py → zero matches.
-□ The string "ignore_na=True" does not appear anywhere in the file.
-
-_validate_period — BOOL AND TYPE REJECTION
-□ compute_atr(h, l, c, True)  raises TypeError with "bool" in message.
-□ compute_atr(h, l, c, False) raises TypeError with "bool" in message.
-□ compute_atr(h, l, c, 14.0) raises TypeError with "float" in message.
-□ compute_atr(h, l, c, 0)    raises ValueError ("must be >= 1").
-□ compute_atr(h, l, c, 14)   passes validation.
-
-_validate_equal_length_and_index
-□ high=[1,2,3], low=[1,2], close=[1,2,3] → ValueError mentioning lengths.
-□ high and low same length but different index → ValueError mentioning indices.
-□ All three same length and same 0-based index → no exception.
-
-_compute_true_range — TR[0] IS NaN WITH skipna=False
-□ Any valid 5-row input:
-  tr = _compute_true_range(high, low, close)
-  pd.isna(tr.iloc[0]) == True
-  pd.isna(tr.iloc[1]) == False  (no gap at row 1)
-
-_compute_true_range — skipna=False VERSUS skipna=True CONTRAST
-□ Construct a 2-row input where high[0]=110, low[0]=105, close[0]=108.
-  With skipna=False: tr.iloc[0] is NaN (two terms are NaN due to no prior close).
-  Confirm: tr.iloc[0] is NaN, not 5.0 (which skipna=True would return).
-
-_compute_true_range — CORRECTNESS (pre-calculated)
-  high  = pd.Series([110.0, 115.0, 112.0])
-  low   = pd.Series([105.0, 108.0, 106.0])
-  close = pd.Series([108.0, 113.0, 109.0])
-
-  TR[0]: prior_close=NaN → two terms are NaN → skipna=False → NaN
-  TR[1]: prior_close=108.0
-    term_hl = 115 - 108 = 7
-    term_hc = |115 - 108| = 7
-    term_lc = |108 - 108| = 0
-    TR[1] = max(7, 7, 0) = 7.0
-  TR[2]: prior_close=113.0
-    term_hl = 112 - 106 = 6
-    term_hc = |112 - 113| = 1
-    term_lc = |106 - 113| = 7
-    TR[2] = max(6, 1, 7) = 7.0
-
-□ tr.iloc[0] is NaN
-□ tr.iloc[1] == 7.0
-□ tr.iloc[2] == 7.0
-
-compute_atr — WARMUP (period=14)
-□ Build a 30-row valid input (no gaps, monotone close).
-  atr = compute_atr(high, low, close, period=14)
-  atr.iloc[0:14].isna().all() == True   (indices 0 through 13 are NaN)
-  pd.isna(atr.iloc[13]) == True         (index 13 = period-1, still NaN)
-  pd.isna(atr.iloc[14]) == False        (index 14 = period, first valid)
-
-compute_atr — CORRECTNESS (period=2, pre-calculated)
-  Build inputs producing TR = [NaN, 7.0, 7.0, 5.0].
-  alpha = 1/2 = 0.5, min_periods=2, ignore_na=False.
-
-  pandas ewm recursion (adjust=False):
-    Index 0: TR=NaN  → output=NaN, ewm state not initialized.
-    Index 1: TR=7.0  → ewm state initializes to 7.0. Non-NaN count=1.
-                        1 < min_periods=2 → output=NaN.
-    Index 2: TR=7.0  → ewm = 0.5*7.0 + 0.5*7.0 = 7.0. Non-NaN count=2.
-                        2 >= min_periods=2 → output=7.0.
-    Index 3: TR=5.0  → ewm = 0.5*5.0 + 0.5*7.0 = 6.0. output=6.0.
-
-□ atr.iloc[0] is NaN
-□ atr.iloc[1] is NaN
-□ atr.iloc[2] == 7.0
-□ atr.iloc[3] == 6.0
-□ atr.name == "atr_2"
-
-compute_atr — NaN CONTAMINATION AT GAP POSITIONS (ignore_na=False behavior)
-□ Construct a 20-row input where a gap causes prior_close to be NaN
-  at index 10 (TR[10] = NaN).
-  atr = compute_atr(high, low, close, period=5)
-  pd.isna(atr.iloc[10]) == True    (NaN TR propagates to NaN ATR)
-  pd.isna(atr.iloc[11]) == False   (smoother recovers from last valid state)
-
-  This confirms ignore_na=False: gap is visible as NaN, not silently absorbed.
-
-compute_atr — INITIALIZATION IS NOT A SIMPLE MEAN
-□ For period=3, the first valid ATR at index 3 should NOT equal
-  mean(TR[1], TR[2], TR[3]). It is the result of 3 recursive applications
-  starting from TR[1]. Verify this numerically with a concrete input where
-  TR values are not all equal (non-equal TRs expose the difference).
-
-  Example: TR = [NaN, 10.0, 4.0, 7.0], period=3, alpha=1/3.
-    ewm state at index 1: 10.0 (initialization from first non-NaN)
-    ewm state at index 2: (1/3)*4.0 + (2/3)*10.0 = 1.333 + 6.667 = 8.0
-    ewm state at index 3: (1/3)*7.0 + (2/3)*8.0  = 2.333 + 5.333 = 7.667
-    First valid output (min_periods=3 met): ATR[3] ≈ 7.667
-
-  Simple mean of TR[1:4] = mean(10.0, 4.0, 7.0) = 7.0  ← different.
-
-□ atr.iloc[3] ≈ 7.667  (not 7.0 — confirms pandas ewm initialization,
-                          not traditional Wilder initialization)
-
-compute_atr — ATR IS NON-NEGATIVE
-□ atr.dropna().ge(0).all() == True
-
-compute_atr — LOOKAHEAD PROPERTY
-□ full    = compute_atr(high, low, close, 14)
-  partial = compute_atr(high.iloc[:20], low.iloc[:20], close.iloc[:20], 14)
-  abs(full.iloc[19] - partial.iloc[19]) < 1e-10
-  (Future bars must not change past ATR values.)
-
-compute_atr — SAME INDEX AS INPUT
-□ atr.index.equals(high.index) == True
-
-compute_atr — NAME
-□ compute_atr(h, l, c, 14).name == "atr_14"
-□ compute_atr(h, l, c, 7).name  == "atr_7"
-
-NO SIDE EFFECTS
-□ high, low, close Series are unmodified after compute_atr() returns.
-
-PLATFORM EQUIVALENCE CLAIM ABSENT
-□ The words "TradingView" and "MetaTrader" do not appear in the file.
-□ The phrase "all major charting platforms" does not appear in the file.
+#```
+#
+#---
+#
+#**C. Verification Checklist**
+#```
+#IMPORT
+#□ python -c "from indicators.volatility import compute_atr" — no errors.
+#□ grep for harness module imports in indicators/volatility.py → zero matches.
+#□ The string "ignore_na=True" does not appear anywhere in the file.
+#
+#_validate_period — BOOL AND TYPE REJECTION
+#□ compute_atr(h, l, c, True)  raises TypeError with "bool" in message.
+#□ compute_atr(h, l, c, False) raises TypeError with "bool" in message.
+#□ compute_atr(h, l, c, 14.0) raises TypeError with "float" in message.
+#□ compute_atr(h, l, c, 0)    raises ValueError ("must be >= 1").
+#□ compute_atr(h, l, c, 14)   passes validation.
+#
+#_validate_equal_length_and_index
+#□ high=[1,2,3], low=[1,2], close=[1,2,3] → ValueError mentioning lengths.
+#□ high and low same length but different index → ValueError mentioning indices.
+#□ All three same length and same 0-based index → no exception.
+#
+#_compute_true_range — TR[0] IS NaN WITH skipna=False
+#□ Any valid 5-row input:
+#  tr = _compute_true_range(high, low, close)
+#  pd.isna(tr.iloc[0]) == True
+#  pd.isna(tr.iloc[1]) == False  (no gap at row 1)
+#
+#_compute_true_range — skipna=False VERSUS skipna=True CONTRAST
+#□ Construct a 2-row input where high[0]=110, low[0]=105, close[0]=108.
+#  With skipna=False: tr.iloc[0] is NaN (two terms are NaN due to no prior close).
+#  Confirm: tr.iloc[0] is NaN, not 5.0 (which skipna=True would return).
+#
+#_compute_true_range — CORRECTNESS (pre-calculated)
+#  high  = pd.Series([110.0, 115.0, 112.0])
+#  low   = pd.Series([105.0, 108.0, 106.0])
+#  close = pd.Series([108.0, 113.0, 109.0])
+#
+#  TR[0]: prior_close=NaN → two terms are NaN → skipna=False → NaN
+#  TR[1]: prior_close=108.0
+#    term_hl = 115 - 108 = 7
+#    term_hc = |115 - 108| = 7
+#    term_lc = |108 - 108| = 0
+#    TR[1] = max(7, 7, 0) = 7.0
+#  TR[2]: prior_close=113.0
+#    term_hl = 112 - 106 = 6
+#    term_hc = |112 - 113| = 1
+#    term_lc = |106 - 113| = 7
+#    TR[2] = max(6, 1, 7) = 7.0
+#
+#□ tr.iloc[0] is NaN
+#□ tr.iloc[1] == 7.0
+#□ tr.iloc[2] == 7.0
+#
+#compute_atr — WARMUP (period=14)
+#□ Build a 30-row valid input (no gaps, monotone close).
+#  atr = compute_atr(high, low, close, period=14)
+#  atr.iloc[0:14].isna().all() == True   (indices 0 through 13 are NaN)
+#  pd.isna(atr.iloc[13]) == True         (index 13 = period-1, still NaN)
+#  pd.isna(atr.iloc[14]) == False        (index 14 = period, first valid)
+#
+#compute_atr — CORRECTNESS (period=2, pre-calculated)
+#  Build inputs producing TR = [NaN, 7.0, 7.0, 5.0].
+#  alpha = 1/2 = 0.5, min_periods=2, ignore_na=False.
+#
+#  pandas ewm recursion (adjust=False):
+#    Index 0: TR=NaN  → output=NaN, ewm state not initialized.
+#    Index 1: TR=7.0  → ewm state initializes to 7.0. Non-NaN count=1.
+#                        1 < min_periods=2 → output=NaN.
+#    Index 2: TR=7.0  → ewm = 0.5*7.0 + 0.5*7.0 = 7.0. Non-NaN count=2.
+#                        2 >= min_periods=2 → output=7.0.
+#    Index 3: TR=5.0  → ewm = 0.5*5.0 + 0.5*7.0 = 6.0. output=6.0.
+#
+#□ atr.iloc[0] is NaN
+#□ atr.iloc[1] is NaN
+#□ atr.iloc[2] == 7.0
+#□ atr.iloc[3] == 6.0
+#□ atr.name == "atr_2"
+#
+#compute_atr — NaN CONTAMINATION AT GAP POSITIONS (ignore_na=False behavior)
+#□ Construct a 20-row input where a gap causes prior_close to be NaN
+#  at index 10 (TR[10] = NaN).
+#  atr = compute_atr(high, low, close, period=5)
+#  pd.isna(atr.iloc[10]) == True    (NaN TR propagates to NaN ATR)
+#  pd.isna(atr.iloc[11]) == False   (smoother recovers from last valid state)
+#
+#  This confirms ignore_na=False: gap is visible as NaN, not silently absorbed.
+#
+#compute_atr — INITIALIZATION IS NOT A SIMPLE MEAN
+#□ For period=3, the first valid ATR at index 3 should NOT equal
+#  mean(TR[1], TR[2], TR[3]). It is the result of 3 recursive applications
+#  starting from TR[1]. Verify this numerically with a concrete input where
+#  TR values are not all equal (non-equal TRs expose the difference).
+#
+#  Example: TR = [NaN, 10.0, 4.0, 7.0], period=3, alpha=1/3.
+#    ewm state at index 1: 10.0 (initialization from first non-NaN)
+#    ewm state at index 2: (1/3)*4.0 + (2/3)*10.0 = 1.333 + 6.667 = 8.0
+#    ewm state at index 3: (1/3)*7.0 + (2/3)*8.0  = 2.333 + 5.333 = 7.667
+#    First valid output (min_periods=3 met): ATR[3] ≈ 7.667
+#
+#  Simple mean of TR[1:4] = mean(10.0, 4.0, 7.0) = 7.0  ← different.
+#
+#□ atr.iloc[3] ≈ 7.667  (not 7.0 — confirms pandas ewm initialization,
+#                          not traditional Wilder initialization)
+#
+#compute_atr — ATR IS NON-NEGATIVE
+#□ atr.dropna().ge(0).all() == True
+#
+#compute_atr — LOOKAHEAD PROPERTY
+#□ full    = compute_atr(high, low, close, 14)
+#  partial = compute_atr(high.iloc[:20], low.iloc[:20], close.iloc[:20], 14)
+#  abs(full.iloc[19] - partial.iloc[19]) < 1e-10
+#  (Future bars must not change past ATR values.)
+#
+#compute_atr — SAME INDEX AS INPUT
+#□ atr.index.equals(high.index) == True
+#
+#compute_atr — NAME
+#□ compute_atr(h, l, c, 14).name == "atr_14"
+#□ compute_atr(h, l, c, 7).name  == "atr_7"
+#
+#NO SIDE EFFECTS
+#□ high, low, close Series are unmodified after compute_atr() returns.
+#
+#PLATFORM EQUIVALENCE CLAIM ABSENT
+#□ The words "TradingView" and "MetaTrader" do not appear in the file.
+#□ The phrase "all major charting platforms" does not appear in the file.

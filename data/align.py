@@ -412,135 +412,135 @@ def align_regime_labels(
         index=original_index,
         name=daily_labels.name,
     )
-```
-
----
-
-**F. Key Design Decisions and Assumptions**
-
-**`reindex(..., method='ffill')` over `merge_asof`.** `pd.merge_asof` is an alternative that also performs backward-fill alignment between two differently-indexed Series. However, it requires constructing temporary DataFrames and is less transparent in the context of this harness. `reindex` with `method='ffill'` is a single operation whose behavior is fully described by the pandas docs and whose contract is directly testable. The monotonicity requirement for both indices is guaranteed by the validation pipeline.
-
-**`_apply_d_plus_1_shift` is a shared internal function.** Both public functions use the same D+1 shift logic. Sharing it ensures that the alignment rule is implemented exactly once and that any future correction applies to both functions simultaneously. The alternative — inlining the shift in each public function — creates two code paths that could diverge.
-
-**`pd.Series(data=..., index=original_index)` reconstructs the output.** After `reindex` operates on the `DatetimeIndex`, the resulting Series has a `DatetimeIndex`. Reconstruction from `.values` with `original_index` (the 0-based `RangeIndex` from `ValidatedOHLCV`) is the clean way to return a Series that can be directly assigned as a column to the 4H DataFrame. This is the most important structural decision in the file.
-
-**`normalize()` not `floor('D')`.** Both produce identical results for UTC-aware timestamps. `normalize()` is more semantically precise for this use case and avoids any frequency-string dependency.
-
-**`missing_label` is validated as `str`.** Accepting `None` would silently produce NaN in the output, which is indistinguishable from the NaN produced by `ffill` before filling. The string validation ensures the sentinel is always a distinct, non-NaN value.
-
----
-
-**G. Verification Checklist Before Proceeding to Step 7**
-```
-IMPORT
-□ python -c "from data.align import align_daily_to_4h, align_regime_labels"
-  — no errors.
-□ grep for harness module imports in data/align.py → zero matches.
-
-D+1 RULE — CORE CORRECTNESS
-□ Build a daily Series with index at 2024-01-15 00:00 UTC, value=100.0.
-  Build a 4H timestamps Series:
-    bar 0: 2024-01-14 20:00 UTC  → should get NaN  (before D+1)
-    bar 1: 2024-01-15 00:00 UTC  → should get NaN  (same day as daily bar)
-    bar 2: 2024-01-15 20:00 UTC  → should get NaN  (same day as daily bar)
-    bar 3: 2024-01-16 00:00 UTC  → should get 100.0 (first bar on D+1)
-    bar 4: 2024-01-16 20:00 UTC  → should get 100.0 (still D+1 day)
-  aligned = align_daily_to_4h(daily_series, four_h_timestamps)
-  pd.isna(aligned.iloc[0]) == True
-  pd.isna(aligned.iloc[1]) == True   ← same-day leakage test
-  pd.isna(aligned.iloc[2]) == True   ← last bar of day D still NaN
-  aligned.iloc[3] == 100.0           ← D+1 00:00 gets the value
-  aligned.iloc[4] == 100.0
-
-□ SAME-DAY LEAKAGE IS STRUCTURALLY IMPOSSIBLE:
-  aligned.iloc[1] must be NaN (not 100.0).
-  This is the most critical correctness test for this module.
-
-MULTIPLE DAILY BARS — CORRECT PROPAGATION
-□ Daily series:
-    2024-01-15 00:00 UTC → 100.0
-    2024-01-16 00:00 UTC → 200.0
-  4H bars spanning 2024-01-15 through 2024-01-17:
-    2024-01-16 00:00 UTC → 100.0  (Jan 15 value, available from Jan 16)
-    2024-01-16 16:00 UTC → 100.0  (still Jan 15 value)
-    2024-01-17 00:00 UTC → 200.0  (Jan 16 value, available from Jan 17)
-    2024-01-17 04:00 UTC → 200.0  (still Jan 16 value)
-
-OUTPUT INDEX PRESERVATION — RANGEINDEX CASE
-□ four_h_timestamps is a pd.Series with index RangeIndex(0, 10, 1)
-  and datetime values (UTC-aware).
-  result = align_daily_to_4h(daily_series, four_h_timestamps)
-  result.index.equals(four_h_timestamps.index) == True
-  (Output is NOT DatetimeIndex — it preserves the 0-based RangeIndex.)
-
-OUTPUT INDEX — DATETIMEINDEX CASE
-□ four_h_timestamps is a pd.DatetimeIndex.
-  result = align_daily_to_4h(daily_series, four_h_timestamps)
-  result.index.equals(four_h_timestamps) == True
-
-NON-MIDNIGHT DAILY TIMESTAMPS — NORMALIZATION
-□ Daily series with index at 2024-01-15 08:00 UTC (not midnight).
-  After internal normalization, treated as 2024-01-15 → available 2024-01-16.
-  4H bar at 2024-01-16 00:00 UTC → gets the value.
-  4H bar at 2024-01-15 23:00 UTC → gets NaN (or prior value).
-  Same result as if daily bar was at 2024-01-15 00:00 UTC.
-
-DUPLICATE DATE DETECTION
-□ Daily series with two bars:
-    2024-01-15 00:00 UTC → 100.0
-    2024-01-15 12:00 UTC → 110.0
-  align_daily_to_4h() raises DuplicateDailyDateError.
-  Error message identifies "2024-01-15" as the duplicate date.
-
-TIMEZONE VALIDATION
-□ Daily series with timezone-naive DatetimeIndex raises TimezoneAlignmentError.
-□ Daily series with Europe/London timezone raises TimezoneAlignmentError.
-□ four_h_timestamps Series with naive datetime values raises TimezoneAlignmentError.
-
-EMPTY INPUT
-□ Empty daily series raises AlignmentInputError ("empty").
-□ Empty four_h_timestamps raises AlignmentInputError ("empty").
-
-WRONG TYPE
-□ four_h_timestamps as a plain list raises AlignmentInputError.
-□ four_h_timestamps as a numeric pd.Series raises AlignmentInputError
-  (dtype check fails).
-□ daily_series with RangeIndex (not DatetimeIndex) raises AlignmentInputError.
-
-align_regime_labels — LABEL PROPAGATION
-□ Daily labels:
-    2024-01-15 00:00 UTC → 'BEAR'
-    2024-01-16 00:00 UTC → 'STRONG_BULL'
-  4H bars:
-    2024-01-15 20:00 UTC → 'UNDEFINED'  (before D+1 of Jan 15)
-    2024-01-16 00:00 UTC → 'BEAR'
-    2024-01-16 16:00 UTC → 'BEAR'
-    2024-01-17 00:00 UTC → 'STRONG_BULL'
-  result.iloc at 2024-01-15 20:00 == 'UNDEFINED' (not NaN)
-
-align_regime_labels — MISSING LABEL FILL
-□ 4H bars before the first available daily label get 'UNDEFINED', not NaN.
-  pd.isna(result.iloc[0]) == False
-  result.iloc[0] == 'UNDEFINED'
-
-align_regime_labels — CUSTOM MISSING LABEL
-□ align_regime_labels(daily_labels, four_h_ts, missing_label='NO_DATA')
-  returns 'NO_DATA' for bars before the first available label.
-
-align_regime_labels — missing_label TYPE CHECK
-□ align_regime_labels(daily_labels, four_h_ts, missing_label=None)
-  raises TypeError with "str" in message.
-□ align_regime_labels(daily_labels, four_h_ts, missing_label=42)
-  raises TypeError.
-
-NAME PRESERVATION
-□ daily_series.name = 'sma_200'
-  align_daily_to_4h(daily_series, four_h_ts).name == 'sma_200'
-□ daily_labels.name = 'regime'
-  align_regime_labels(daily_labels, four_h_ts).name == 'regime'
-
-OUTPUT LENGTH
-□ len(result) == len(four_h_timestamps) for all valid inputs.
-
-NO MUTATION OF INPUTS
-□ daily_series and four_h_timestamps are unmodified after each call.
+#```
+#
+#---
+#
+#**F. Key Design Decisions and Assumptions**
+#
+#**`reindex(..., method='ffill')` over `merge_asof`.** `pd.merge_asof` is an alternative that also performs backward-fill alignment between two differently-indexed Series. However, it requires constructing temporary DataFrames and is less transparent in the context of this harness. `reindex` with `method='ffill'` is a single operation whose behavior is fully described by the pandas docs and whose contract is directly testable. The monotonicity requirement for both indices is guaranteed by the validation pipeline.
+#
+#**`_apply_d_plus_1_shift` is a shared internal function.** Both public functions use the same D+1 shift logic. Sharing it ensures that the alignment rule is implemented exactly once and that any future correction applies to both functions simultaneously. The alternative — inlining the shift in each public function — creates two code paths that could diverge.
+#
+#**`pd.Series(data=..., index=original_index)` reconstructs the output.** After `reindex` operates on the `DatetimeIndex`, the resulting Series has a `DatetimeIndex`. Reconstruction from `.values` with `original_index` (the 0-based `RangeIndex` from `ValidatedOHLCV`) is the clean way to return a Series that can be directly assigned as a column to the 4H DataFrame. This is the most important structural decision in the file.
+#
+#**`normalize()` not `floor('D')`.** Both produce identical results for UTC-aware timestamps. `normalize()` is more semantically precise for this use case and avoids any frequency-string dependency.
+#
+#**`missing_label` is validated as `str`.** Accepting `None` would silently produce NaN in the output, which is indistinguishable from the NaN produced by `ffill` before filling. The string validation ensures the sentinel is always a distinct, non-NaN value.
+#
+#---
+#
+#**G. Verification Checklist Before Proceeding to Step 7**
+#```
+#IMPORT
+#□ python -c "from data.align import align_daily_to_4h, align_regime_labels"
+#  — no errors.
+#□ grep for harness module imports in data/align.py → zero matches.
+#
+#D+1 RULE — CORE CORRECTNESS
+#□ Build a daily Series with index at 2024-01-15 00:00 UTC, value=100.0.
+#  Build a 4H timestamps Series:
+#    bar 0: 2024-01-14 20:00 UTC  → should get NaN  (before D+1)
+#    bar 1: 2024-01-15 00:00 UTC  → should get NaN  (same day as daily bar)
+#    bar 2: 2024-01-15 20:00 UTC  → should get NaN  (same day as daily bar)
+#    bar 3: 2024-01-16 00:00 UTC  → should get 100.0 (first bar on D+1)
+#    bar 4: 2024-01-16 20:00 UTC  → should get 100.0 (still D+1 day)
+#  aligned = align_daily_to_4h(daily_series, four_h_timestamps)
+#  pd.isna(aligned.iloc[0]) == True
+#  pd.isna(aligned.iloc[1]) == True   ← same-day leakage test
+#  pd.isna(aligned.iloc[2]) == True   ← last bar of day D still NaN
+#  aligned.iloc[3] == 100.0           ← D+1 00:00 gets the value
+#  aligned.iloc[4] == 100.0
+#
+#□ SAME-DAY LEAKAGE IS STRUCTURALLY IMPOSSIBLE:
+#  aligned.iloc[1] must be NaN (not 100.0).
+#  This is the most critical correctness test for this module.
+#
+#MULTIPLE DAILY BARS — CORRECT PROPAGATION
+#□ Daily series:
+#    2024-01-15 00:00 UTC → 100.0
+#    2024-01-16 00:00 UTC → 200.0
+#  4H bars spanning 2024-01-15 through 2024-01-17:
+#    2024-01-16 00:00 UTC → 100.0  (Jan 15 value, available from Jan 16)
+#    2024-01-16 16:00 UTC → 100.0  (still Jan 15 value)
+#    2024-01-17 00:00 UTC → 200.0  (Jan 16 value, available from Jan 17)
+#    2024-01-17 04:00 UTC → 200.0  (still Jan 16 value)
+#
+#OUTPUT INDEX PRESERVATION — RANGEINDEX CASE
+#□ four_h_timestamps is a pd.Series with index RangeIndex(0, 10, 1)
+#  and datetime values (UTC-aware).
+#  result = align_daily_to_4h(daily_series, four_h_timestamps)
+#  result.index.equals(four_h_timestamps.index) == True
+#  (Output is NOT DatetimeIndex — it preserves the 0-based RangeIndex.)
+#
+#OUTPUT INDEX — DATETIMEINDEX CASE
+#□ four_h_timestamps is a pd.DatetimeIndex.
+#  result = align_daily_to_4h(daily_series, four_h_timestamps)
+#  result.index.equals(four_h_timestamps) == True
+#
+#NON-MIDNIGHT DAILY TIMESTAMPS — NORMALIZATION
+#□ Daily series with index at 2024-01-15 08:00 UTC (not midnight).
+#  After internal normalization, treated as 2024-01-15 → available 2024-01-16.
+#  4H bar at 2024-01-16 00:00 UTC → gets the value.
+#  4H bar at 2024-01-15 23:00 UTC → gets NaN (or prior value).
+#  Same result as if daily bar was at 2024-01-15 00:00 UTC.
+#
+#DUPLICATE DATE DETECTION
+#□ Daily series with two bars:
+#    2024-01-15 00:00 UTC → 100.0
+#    2024-01-15 12:00 UTC → 110.0
+#  align_daily_to_4h() raises DuplicateDailyDateError.
+#  Error message identifies "2024-01-15" as the duplicate date.
+#
+#TIMEZONE VALIDATION
+#□ Daily series with timezone-naive DatetimeIndex raises TimezoneAlignmentError.
+#□ Daily series with Europe/London timezone raises TimezoneAlignmentError.
+#□ four_h_timestamps Series with naive datetime values raises TimezoneAlignmentError.
+#
+#EMPTY INPUT
+#□ Empty daily series raises AlignmentInputError ("empty").
+#□ Empty four_h_timestamps raises AlignmentInputError ("empty").
+#
+#WRONG TYPE
+#□ four_h_timestamps as a plain list raises AlignmentInputError.
+#□ four_h_timestamps as a numeric pd.Series raises AlignmentInputError
+#  (dtype check fails).
+#□ daily_series with RangeIndex (not DatetimeIndex) raises AlignmentInputError.
+#
+#align_regime_labels — LABEL PROPAGATION
+#□ Daily labels:
+#    2024-01-15 00:00 UTC → 'BEAR'
+#    2024-01-16 00:00 UTC → 'STRONG_BULL'
+#  4H bars:
+#    2024-01-15 20:00 UTC → 'UNDEFINED'  (before D+1 of Jan 15)
+#    2024-01-16 00:00 UTC → 'BEAR'
+#    2024-01-16 16:00 UTC → 'BEAR'
+#    2024-01-17 00:00 UTC → 'STRONG_BULL'
+#  result.iloc at 2024-01-15 20:00 == 'UNDEFINED' (not NaN)
+#
+#align_regime_labels — MISSING LABEL FILL
+#□ 4H bars before the first available daily label get 'UNDEFINED', not NaN.
+#  pd.isna(result.iloc[0]) == False
+#  result.iloc[0] == 'UNDEFINED'
+#
+#align_regime_labels — CUSTOM MISSING LABEL
+#□ align_regime_labels(daily_labels, four_h_ts, missing_label='NO_DATA')
+#  returns 'NO_DATA' for bars before the first available label.
+#
+#align_regime_labels — missing_label TYPE CHECK
+#□ align_regime_labels(daily_labels, four_h_ts, missing_label=None)
+#  raises TypeError with "str" in message.
+#□ align_regime_labels(daily_labels, four_h_ts, missing_label=42)
+#  raises TypeError.
+#
+#NAME PRESERVATION
+#□ daily_series.name = 'sma_200'
+#  align_daily_to_4h(daily_series, four_h_ts).name == 'sma_200'
+#□ daily_labels.name = 'regime'
+#  align_regime_labels(daily_labels, four_h_ts).name == 'regime'
+#
+#OUTPUT LENGTH
+#□ len(result) == len(four_h_timestamps) for all valid inputs.
+#
+#NO MUTATION OF INPUTS
+#□ daily_series and four_h_timestamps are unmodified after each call.

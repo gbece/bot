@@ -303,130 +303,130 @@ VOLUME_CONVENTIONS: dict[str, str] = {
         "NaN where volume_sma is NaN or zero."
     ),
 }
-```
-
----
-
-**F. Key Design Decisions and Assumptions**
-
-**Shift-then-roll, not roll-then-shift.** Both produce the same window content at each index, but only shift-then-roll is consistent with the harness's convention that `output.iloc[i]` represents the value available at bar `i`. Rolling then shifting the output moves computed values off their natural index positions — a value computed from `volume[i-period : i]` would be stored at index `i+1` rather than `i`, breaking the convention for any caller that accesses by index label.
-
-**`compute_relative_volume` does not call `compute_volume_sma` internally.** The volume SMA is pre-computed and passed as an argument. This keeps both functions pure and independently testable: a test for relative volume can pass a synthetic SMA with known values without depending on volume SMA computation. It also prevents any accidental double-shift if the function were called with an already-shifted series.
-
-**No `min_periods` argument exposed on `compute_relative_volume`.** Relative volume has no independent period — its warmup is fully determined by the `volume_sma` input, which already carries NaN in the appropriate warmup positions. Exposing a redundant parameter would create the possibility of inconsistency between the two functions.
-
-**`volume_sma.where(volume_sma != 0.0, other=float("nan"))` uses a new Series, not in-place.** This avoids any mutation of the input `volume_sma` argument, which is a contract of pure functions in this harness. The `safe_sma` variable is local to the function call.
-
-**No check that `volume_sma` was actually produced by `compute_volume_sma`.** Enforcing this would require either duck typing on the Series name or a wrapper type, neither of which belongs in a minimal research harness. The docstring documents the expectation; the index compatibility check is the structural enforcement.
-
----
-
-**G. Verification Checklist Before Proceeding to Step 6**
-```
-IMPORT
-□ python -c "from indicators.volume import compute_volume_sma,
-             compute_relative_volume" — no errors.
-□ grep for harness module imports in indicators/volume.py → zero matches.
-
-_validate_period — BOOL AND TYPE REJECTION
-□ compute_volume_sma(vol, True)  raises TypeError with "bool" in message.
-□ compute_volume_sma(vol, False) raises TypeError with "bool" in message.
-□ compute_volume_sma(vol, 20.0) raises TypeError with "float" in message.
-□ compute_volume_sma(vol, 0)    raises ValueError ("must be >= 1").
-□ compute_volume_sma(vol, 20)   passes validation.
-
-_validate_compatible_index
-□ volume and volume_sma same length but different indices → ValueError
-  mentioning index mismatch.
-□ volume length 10, volume_sma length 8 → ValueError mentioning lengths.
-□ Both same length and same 0-based index → no exception.
-
-compute_volume_sma — WINDOW EXCLUDES CURRENT BAR (critical test)
-□ volume = pd.Series([100.0, 200.0, 300.0, 400.0, 500.0, 600.0])
-  sma = compute_volume_sma(volume, period=3)
-
-  Verify each valid value manually:
-    sma.iloc[3] = mean(volume[0:3]) = mean(100, 200, 300) = 200.0
-    sma.iloc[4] = mean(volume[1:4]) = mean(200, 300, 400) = 300.0
-    sma.iloc[5] = mean(volume[2:5]) = mean(300, 400, 500) = 400.0
-
-  None of the SMA values include the volume at the same index:
-    sma.iloc[3] = 200.0, NOT mean(100,200,300,400)=250.0 ← would include vol[3]
-    sma.iloc[4] = 300.0, NOT mean(200,300,400,500)=350.0 ← would include vol[4]
-
-□ sma.iloc[3] == 200.0
-□ sma.iloc[4] == 300.0
-□ sma.iloc[5] == 400.0
-
-compute_volume_sma — WARMUP DEPTH (period=20)
-□ volume = pd.Series(range(1, 42), dtype=float)  (41 rows)
-  sma = compute_volume_sma(volume, period=20)
-  sma.iloc[0:20].isna().all() == True   (indices 0 through 19 are NaN)
-  pd.isna(sma.iloc[19]) == True         (index 19 = period-1, still NaN)
-  pd.isna(sma.iloc[20]) == False        (index 20 = period, first valid)
-
-□ Confirm warmup is `period` bars, not `period-1`:
-  A standard rolling(20).mean() without shift would have first valid at index 19.
-  With shift(1) before rolling, first valid is at index 20.
-  sma.iloc[19] is NaN  ← would be valid without the shift
-
-compute_volume_sma — CORRECTNESS CONTRAST WITH NAIVE ROLLING
-□ volume = pd.Series([10.0, 20.0, 30.0, 40.0], dtype=float)
-  naive = volume.rolling(2, min_periods=2).mean()
-  correct = compute_volume_sma(volume, period=2)
-
-  naive.iloc[2] = mean(volume[1:3]) = mean(20, 30) = 25.0  ← includes volume[2]=30
-  correct.iloc[2] = mean(volume[0:2]) = mean(10, 20) = 15.0 ← excludes volume[2]
-
-□ naive.iloc[2] == 25.0  (confirms what naive rolling computes — WRONG for our use)
-□ correct.iloc[2] == 15.0 (confirms our implementation is correct)
-
-compute_volume_sma — NAME
-□ compute_volume_sma(volume, 20).name == "volume_sma_20"
-□ compute_volume_sma(volume, 5).name  == "volume_sma_5"
-
-compute_volume_sma — SAME INDEX AS INPUT
-□ sma.index.equals(volume.index) == True
-
-compute_relative_volume — CORRECT RATIO
-□ volume    = pd.Series([NaN, NaN, NaN, 400.0, 600.0, 300.0])
-  volume_sma = pd.Series([NaN, NaN, NaN, 200.0, 300.0, 400.0])
-  rel_vol = compute_relative_volume(volume, volume_sma)
-
-  rel_vol.iloc[3] == 400.0 / 200.0 == 2.0
-  rel_vol.iloc[4] == 600.0 / 300.0 == 2.0
-  rel_vol.iloc[5] == 300.0 / 400.0 == 0.75
-  rel_vol.iloc[0:3].isna().all() == True
-
-compute_relative_volume — DIVISION BY ZERO GUARD
-□ volume    = pd.Series([100.0, 200.0])
-  volume_sma = pd.Series([0.0,   50.0])
-  rel_vol = compute_relative_volume(volume, volume_sma)
-  pd.isna(rel_vol.iloc[0]) == True    (0.0 denominator → NaN, not inf)
-  rel_vol.iloc[1] == 4.0              (normal division unaffected)
-
-compute_relative_volume — NaN SMA PROPAGATES TO NaN OUTPUT
-□ volume    = pd.Series([500.0, 500.0, 500.0])
-  volume_sma = pd.Series([NaN,   250.0, NaN])
-  rel_vol = compute_relative_volume(volume, volume_sma)
-  pd.isna(rel_vol.iloc[0]) == True
-  rel_vol.iloc[1] == 2.0
-  pd.isna(rel_vol.iloc[2]) == True
-
-compute_relative_volume — NAME
-□ compute_relative_volume(volume, volume_sma).name == "relative_volume"
-
-compute_relative_volume — DOES NOT MUTATE INPUT SMA
-□ volume_sma_before = volume_sma.copy()
-  _ = compute_relative_volume(volume, volume_sma)
-  volume_sma.equals(volume_sma_before) == True
-
-NO SIDE EFFECTS
-□ volume Series is unmodified after compute_volume_sma() returns.
-□ Both input Series are unmodified after compute_relative_volume() returns.
-
-SHIFT APPLIED TO INPUT NOT OUTPUT (structural confirmation)
-□ Inspect compute_volume_sma: the word "shift" appears exactly once,
-  applied to `volume` before `.rolling()`. The rolling output is not shifted.
-  grep -n "\.shift(" indicators/volume.py
-  → exactly 1 match, on the line `shifted: pd.Series = volume.shift(1)`
+#```
+#
+#---
+#
+#**F. Key Design Decisions and Assumptions**
+#
+#**Shift-then-roll, not roll-then-shift.** Both produce the same window content at each index, but only shift-then-roll is consistent with the harness's convention that `output.iloc[i]` represents the value available at bar `i`. Rolling then shifting the output moves computed values off their natural index positions — a value computed from `volume[i-period : i]` would be stored at index `i+1` rather than `i`, breaking the convention for any caller that accesses by index label.
+#
+#**`compute_relative_volume` does not call `compute_volume_sma` internally.** The volume SMA is pre-computed and passed as an argument. This keeps both functions pure and independently testable: a test for relative volume can pass a synthetic SMA with known values without depending on volume SMA computation. It also prevents any accidental double-shift if the function were called with an already-shifted series.
+#
+#**No `min_periods` argument exposed on `compute_relative_volume`.** Relative volume has no independent period — its warmup is fully determined by the `volume_sma` input, which already carries NaN in the appropriate warmup positions. Exposing a redundant parameter would create the possibility of inconsistency between the two functions.
+#
+#**`volume_sma.where(volume_sma != 0.0, other=float("nan"))` uses a new Series, not in-place.** This avoids any mutation of the input `volume_sma` argument, which is a contract of pure functions in this harness. The `safe_sma` variable is local to the function call.
+#
+#**No check that `volume_sma` was actually produced by `compute_volume_sma`.** Enforcing this would require either duck typing on the Series name or a wrapper type, neither of which belongs in a minimal research harness. The docstring documents the expectation; the index compatibility check is the structural enforcement.
+#
+#---
+#
+#**G. Verification Checklist Before Proceeding to Step 6**
+#```
+#IMPORT
+#□ python -c "from indicators.volume import compute_volume_sma,
+#             compute_relative_volume" — no errors.
+#□ grep for harness module imports in indicators/volume.py → zero matches.
+#
+#_validate_period — BOOL AND TYPE REJECTION
+#□ compute_volume_sma(vol, True)  raises TypeError with "bool" in message.
+#□ compute_volume_sma(vol, False) raises TypeError with "bool" in message.
+#□ compute_volume_sma(vol, 20.0) raises TypeError with "float" in message.
+#□ compute_volume_sma(vol, 0)    raises ValueError ("must be >= 1").
+#□ compute_volume_sma(vol, 20)   passes validation.
+#
+#_validate_compatible_index
+#□ volume and volume_sma same length but different indices → ValueError
+#  mentioning index mismatch.
+#□ volume length 10, volume_sma length 8 → ValueError mentioning lengths.
+#□ Both same length and same 0-based index → no exception.
+#
+#compute_volume_sma — WINDOW EXCLUDES CURRENT BAR (critical test)
+#□ volume = pd.Series([100.0, 200.0, 300.0, 400.0, 500.0, 600.0])
+#  sma = compute_volume_sma(volume, period=3)
+#
+#  Verify each valid value manually:
+#    sma.iloc[3] = mean(volume[0:3]) = mean(100, 200, 300) = 200.0
+#    sma.iloc[4] = mean(volume[1:4]) = mean(200, 300, 400) = 300.0
+#    sma.iloc[5] = mean(volume[2:5]) = mean(300, 400, 500) = 400.0
+#
+#  None of the SMA values include the volume at the same index:
+#    sma.iloc[3] = 200.0, NOT mean(100,200,300,400)=250.0 ← would include vol[3]
+#    sma.iloc[4] = 300.0, NOT mean(200,300,400,500)=350.0 ← would include vol[4]
+#
+#□ sma.iloc[3] == 200.0
+#□ sma.iloc[4] == 300.0
+#□ sma.iloc[5] == 400.0
+#
+#compute_volume_sma — WARMUP DEPTH (period=20)
+#□ volume = pd.Series(range(1, 42), dtype=float)  (41 rows)
+#  sma = compute_volume_sma(volume, period=20)
+#  sma.iloc[0:20].isna().all() == True   (indices 0 through 19 are NaN)
+#  pd.isna(sma.iloc[19]) == True         (index 19 = period-1, still NaN)
+#  pd.isna(sma.iloc[20]) == False        (index 20 = period, first valid)
+#
+#□ Confirm warmup is `period` bars, not `period-1`:
+#  A standard rolling(20).mean() without shift would have first valid at index 19.
+#  With shift(1) before rolling, first valid is at index 20.
+#  sma.iloc[19] is NaN  ← would be valid without the shift
+#
+#compute_volume_sma — CORRECTNESS CONTRAST WITH NAIVE ROLLING
+#□ volume = pd.Series([10.0, 20.0, 30.0, 40.0], dtype=float)
+#  naive = volume.rolling(2, min_periods=2).mean()
+#  correct = compute_volume_sma(volume, period=2)
+#
+#  naive.iloc[2] = mean(volume[1:3]) = mean(20, 30) = 25.0  ← includes volume[2]=30
+#  correct.iloc[2] = mean(volume[0:2]) = mean(10, 20) = 15.0 ← excludes volume[2]
+#
+#□ naive.iloc[2] == 25.0  (confirms what naive rolling computes — WRONG for our use)
+#□ correct.iloc[2] == 15.0 (confirms our implementation is correct)
+#
+#compute_volume_sma — NAME
+#□ compute_volume_sma(volume, 20).name == "volume_sma_20"
+#□ compute_volume_sma(volume, 5).name  == "volume_sma_5"
+#
+#compute_volume_sma — SAME INDEX AS INPUT
+#□ sma.index.equals(volume.index) == True
+#
+#compute_relative_volume — CORRECT RATIO
+#□ volume    = pd.Series([NaN, NaN, NaN, 400.0, 600.0, 300.0])
+#  volume_sma = pd.Series([NaN, NaN, NaN, 200.0, 300.0, 400.0])
+#  rel_vol = compute_relative_volume(volume, volume_sma)
+#
+#  rel_vol.iloc[3] == 400.0 / 200.0 == 2.0
+#  rel_vol.iloc[4] == 600.0 / 300.0 == 2.0
+#  rel_vol.iloc[5] == 300.0 / 400.0 == 0.75
+#  rel_vol.iloc[0:3].isna().all() == True
+#
+#compute_relative_volume — DIVISION BY ZERO GUARD
+#□ volume    = pd.Series([100.0, 200.0])
+#  volume_sma = pd.Series([0.0,   50.0])
+#  rel_vol = compute_relative_volume(volume, volume_sma)
+#  pd.isna(rel_vol.iloc[0]) == True    (0.0 denominator → NaN, not inf)
+#  rel_vol.iloc[1] == 4.0              (normal division unaffected)
+#
+#compute_relative_volume — NaN SMA PROPAGATES TO NaN OUTPUT
+#□ volume    = pd.Series([500.0, 500.0, 500.0])
+#  volume_sma = pd.Series([NaN,   250.0, NaN])
+#  rel_vol = compute_relative_volume(volume, volume_sma)
+#  pd.isna(rel_vol.iloc[0]) == True
+#  rel_vol.iloc[1] == 2.0
+#  pd.isna(rel_vol.iloc[2]) == True
+#
+#compute_relative_volume — NAME
+#□ compute_relative_volume(volume, volume_sma).name == "relative_volume"
+#
+#compute_relative_volume — DOES NOT MUTATE INPUT SMA
+#□ volume_sma_before = volume_sma.copy()
+#  _ = compute_relative_volume(volume, volume_sma)
+#  volume_sma.equals(volume_sma_before) == True
+#
+#NO SIDE EFFECTS
+#□ volume Series is unmodified after compute_volume_sma() returns.
+#□ Both input Series are unmodified after compute_relative_volume() returns.
+#
+#SHIFT APPLIED TO INPUT NOT OUTPUT (structural confirmation)
+#□ Inspect compute_volume_sma: the word "shift" appears exactly once,
+#  applied to `volume` before `.rolling()`. The rolling output is not shifted.
+#  grep -n "\.shift(" indicators/volume.py
+#  → exactly 1 match, on the line `shifted: pd.Series = volume.shift(1)`

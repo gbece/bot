@@ -593,64 +593,64 @@ def describe_validated(validated: ValidatedOHLCV) -> str:
         f"first={validated.first_timestamp.isoformat()} | "
         f"last={validated.last_timestamp.isoformat()}"
     )
-```
-
----
-
-**C. Verification Checklist**
-```
-EMPTY DATA GUARD
-□ validate_ohlcv() on a zero-row DataFrame with correct columns raises
-  EmptyDataError with "zero rows" in the message.
-□ EmptyDataError fires before TimezoneError — a zero-row DataFrame with
-  naive timestamps raises EmptyDataError, not TimezoneError.
-□ A single-row DataFrame with valid data passes the empty check.
-
-EXECUTION ORDER
-□ MissingColumnError fires before EmptyDataError:
-  a zero-row DataFrame with missing columns raises MissingColumnError.
-□ EmptyDataError fires before TimezoneError (order confirmed above).
-□ TimezoneError fires before DuplicateTimestampError.
-□ DuplicateTimestampError fires before TimestampMonotonicityError.
-
-MONOTONICITY DOCSTRING CORRECTNESS
-□ The phrase "strictly negative" appears in _check_timestamp_monotonicity
-  and "non-positive" does not.
-□ The check condition `diffs.iloc[pos] < pd.Timedelta(0)` is consistent
-  with the "strictly negative" wording.
-
-validate_ohlcv DOCSTRING CONSISTENCY
-□ The execution order section lists Pre-1, Pre-2, Pre-3 before the index
-  reset note, and CHECK-1 through CHECK-6 after it.
-□ No comment claims CHECK-1 runs before the index reset.
-□ The INDEX RESET section says "before the content checks run" (not
-  "before any check runs").
-
-INDEX RESET BEHAVIOUR
-□ Input DataFrame with index [0, 5, 10, 15] returns ValidatedOHLCV.df
-  with index [0, 1, 2, 3].
-□ Input with 0-based index is unchanged after reset.
-□ Caller's original DataFrame index is unmodified after validate_ohlcv().
-
-CHECK-4 ROW REPORTING (key fix from prior revision)
-□ A 1000-row DataFrame with volume=0 at row index 847 (in the original):
-  - After reset, that row is at position 847 (if input was already 0-based).
-  - Error message shows "row 847", not "row 0".
-□ A DataFrame with non-contiguous original index where the bad volume row
-  was originally at index 500 but is the 3rd row of the DataFrame: after
-  reset it is at position 2, and error message shows "row 2".
-
-CHECK-5 NaN HANDLING
-□ Row 0's close value, no matter how extreme, never triggers PriceSpikeError
-  (no prior row to compare against).
-
-to_dataframe() DEFENSIVE COPY
-□ a = validated.to_dataframe(); b = validated.to_dataframe()
-  assert a is not b        — two calls return distinct objects
-  assert a is not validated.df  — neither is the wrapped object
-  Mutating a does not affect validated.df.
-
-NO HARNESS MODULE IMPORTS
-□ grep for "from config\|from indicators\|from strategies\|from engine\|
-           from accounting\|from detectors\|from baselines\|from diagnostics"
-  in data/validate.py → zero matches.
+#```
+#
+#---
+#
+#**C. Verification Checklist**
+#```
+#EMPTY DATA GUARD
+#□ validate_ohlcv() on a zero-row DataFrame with correct columns raises
+#  EmptyDataError with "zero rows" in the message.
+#□ EmptyDataError fires before TimezoneError — a zero-row DataFrame with
+#  naive timestamps raises EmptyDataError, not TimezoneError.
+#□ A single-row DataFrame with valid data passes the empty check.
+#
+#EXECUTION ORDER
+#□ MissingColumnError fires before EmptyDataError:
+#  a zero-row DataFrame with missing columns raises MissingColumnError.
+#□ EmptyDataError fires before TimezoneError (order confirmed above).
+#□ TimezoneError fires before DuplicateTimestampError.
+#□ DuplicateTimestampError fires before TimestampMonotonicityError.
+#
+#MONOTONICITY DOCSTRING CORRECTNESS
+#□ The phrase "strictly negative" appears in _check_timestamp_monotonicity
+#  and "non-positive" does not.
+#□ The check condition `diffs.iloc[pos] < pd.Timedelta(0)` is consistent
+#  with the "strictly negative" wording.
+#
+#validate_ohlcv DOCSTRING CONSISTENCY
+#□ The execution order section lists Pre-1, Pre-2, Pre-3 before the index
+#  reset note, and CHECK-1 through CHECK-6 after it.
+#□ No comment claims CHECK-1 runs before the index reset.
+#□ The INDEX RESET section says "before the content checks run" (not
+#  "before any check runs").
+#
+#INDEX RESET BEHAVIOUR
+#□ Input DataFrame with index [0, 5, 10, 15] returns ValidatedOHLCV.df
+#  with index [0, 1, 2, 3].
+#□ Input with 0-based index is unchanged after reset.
+#□ Caller's original DataFrame index is unmodified after validate_ohlcv().
+#
+#CHECK-4 ROW REPORTING (key fix from prior revision)
+#□ A 1000-row DataFrame with volume=0 at row index 847 (in the original):
+#  - After reset, that row is at position 847 (if input was already 0-based).
+#  - Error message shows "row 847", not "row 0".
+#□ A DataFrame with non-contiguous original index where the bad volume row
+#  was originally at index 500 but is the 3rd row of the DataFrame: after
+#  reset it is at position 2, and error message shows "row 2".
+#
+#CHECK-5 NaN HANDLING
+#□ Row 0's close value, no matter how extreme, never triggers PriceSpikeError
+#  (no prior row to compare against).
+#
+#to_dataframe() DEFENSIVE COPY
+#□ a = validated.to_dataframe(); b = validated.to_dataframe()
+#  assert a is not b        — two calls return distinct objects
+#  assert a is not validated.df  — neither is the wrapped object
+#  Mutating a does not affect validated.df.
+#
+#NO HARNESS MODULE IMPORTS
+#□ grep for "from config\|from indicators\|from strategies\|from engine\|
+#           from accounting\|from detectors\|from baselines\|from diagnostics"
+#  in data/validate.py → zero matches.

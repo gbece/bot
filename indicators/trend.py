@@ -307,103 +307,103 @@ INDICATOR_CONVENTIONS: dict[str, str] = {
         "Callers must check pd.isna() before using slope values."
     ),
 }
-```
-
----
-
-**C. Verification Checklist**
-```
-IMPORT
-□ python -c "from indicators.trend import compute_ema, compute_sma,
-             compute_ema_slope, INDICATOR_CONVENTIONS" — no errors.
-□ grep for harness module imports in indicators/trend.py → zero matches.
-
-_validate_period — BOOL REJECTION
-□ _validate_period(True, "period") raises TypeError with "bool" in message.
-□ _validate_period(False, "period") raises TypeError with "bool" in message.
-□ _validate_period(1, "period") passes without raising.
-□ _validate_period(21, "period") passes without raising.
-
-_validate_period — TYPE REJECTION
-□ _validate_period(21.0, "period") raises TypeError with "float" in message.
-□ _validate_period("21", "period") raises TypeError with "str" in message.
-□ _validate_period(None, "period") raises TypeError.
-
-_validate_period — VALUE REJECTION
-□ _validate_period(0, "period") raises ValueError ("must be >= 1").
-□ _validate_period(-5, "period") raises ValueError.
-
-compute_ema — WARMUP
-□ result = compute_ema(pd.Series(range(30), dtype=float), period=21)
-  result.iloc[0:20].isna().all() == True   (indices 0–19 are NaN)
-  pd.isna(result.iloc[20]) == False        (first valid value at index 20)
-
-compute_ema — CORRECTNESS (manual pre-calculation, period=3, alpha=0.5)
-  series = pd.Series([100.0, 102.0, 101.0, 103.0, 105.0])
-  Internal EMA (before min_periods masking):
-    EMA[0] = 100.0
-    EMA[1] = 0.5 * 102.0 + 0.5 * 100.0 = 101.0
-    EMA[2] = 0.5 * 101.0 + 0.5 * 101.0 = 101.0  ← first valid (index 2)
-    EMA[3] = 0.5 * 103.0 + 0.5 * 101.0 = 102.0
-    EMA[4] = 0.5 * 105.0 + 0.5 * 102.0 = 103.5
-□ result.iloc[0] is NaN
-□ result.iloc[1] is NaN
-□ result.iloc[2] == 101.0
-□ result.iloc[3] == 102.0
-□ result.iloc[4] == 103.5
-□ result.name == "ema_3"
-
-compute_ema — LOOKAHEAD PROPERTY
-□ series = pd.Series(range(20), dtype=float)
-  full = compute_ema(series, 5)
-  partial = compute_ema(series.iloc[:10], 5)
-  full.iloc[9] == partial.iloc[9]
-  (Future bars do not change past EMA values — no lookahead in the formula.)
-
-compute_sma — WARMUP AND CORRECTNESS
-□ result = compute_sma(pd.Series(range(205), dtype=float), period=200)
-  result.iloc[0:199].isna().all() == True
-  pd.isna(result.iloc[199]) == False
-  result.iloc[199] == sum(range(0, 200)) / 200 == 99.5
-□ result.name == "sma_200"
-
-compute_ema_slope — PRE-CALCULATED EXPECTED VALUES
-  ema = pd.Series([float("nan"), float("nan"), 100.0, 101.0, 102.0, 101.5])
-  slope = compute_ema_slope(ema, lookback_bars=2)
-
-  Index | ema[i] | shifted[i]=ema[i-2] | not_computable | expected
-  ──────┼────────┼─────────────────────┼────────────────┼─────────
-    0   | NaN    | NaN                 | True           | pd.NA
-    1   | NaN    | NaN                 | True           | pd.NA
-    2   | 100.0  | ema[0]=NaN          | True           | pd.NA
-    3   | 101.0  | ema[1]=NaN          | True           | pd.NA
-    4   | 102.0  | ema[2]=100.0        | False          | True  (102.0 > 100.0)
-    5   | 101.5  | ema[3]=101.0        | False          | True  (101.5 > 101.0)
-
-□ pd.isna(slope.iloc[0]) == True
-□ pd.isna(slope.iloc[1]) == True
-□ pd.isna(slope.iloc[2]) == True
-□ pd.isna(slope.iloc[3]) == True
-□ slope.iloc[4] == True
-□ slope.iloc[5] == True
-
-compute_ema_slope — FLAT EMA RETURNS FALSE (not pd.NA)
-  ema_flat = pd.Series([float("nan"), float("nan"), 100.0, 100.0, 100.0])
-  slope_flat = compute_ema_slope(ema_flat, lookback_bars=2)
-  shifted[4] = ema_flat[2] = 100.0
-□ slope_flat.iloc[4] == False    (100.0 > 100.0 is False — flat, not rising)
-□ pd.isna(slope_flat.iloc[4]) == False
-
-compute_ema_slope — pd.NA IS NOT False
-□ slope = compute_ema_slope(
-    pd.Series([float("nan"), float("nan"), 100.0, 101.0]), lookback_bars=2)
-  assert slope.iloc[2] is pd.NA     (not False, not float NaN)
-
-compute_ema_slope — DTYPE
-□ slope.dtype == object
-□ type(slope.iloc[4]) == bool     (valid positions are Python booleans)
-□ slope.iloc[2] is pd.NA          (invalid positions are pd.NA)
-
-NO SIDE EFFECTS
-□ Original Series passed to compute_ema, compute_sma, compute_ema_slope
-  is unmodified after each call (verify .values or .equals before/after).
+#```
+#
+#---
+#
+#**C. Verification Checklist**
+#```
+#IMPORT
+#□ python -c "from indicators.trend import compute_ema, compute_sma,
+#             compute_ema_slope, INDICATOR_CONVENTIONS" — no errors.
+#□ grep for harness module imports in indicators/trend.py → zero matches.
+#
+#_validate_period — BOOL REJECTION
+#□ _validate_period(True, "period") raises TypeError with "bool" in message.
+#□ _validate_period(False, "period") raises TypeError with "bool" in message.
+#□ _validate_period(1, "period") passes without raising.
+#□ _validate_period(21, "period") passes without raising.
+#
+#_validate_period — TYPE REJECTION
+#□ _validate_period(21.0, "period") raises TypeError with "float" in message.
+#□ _validate_period("21", "period") raises TypeError with "str" in message.
+#□ _validate_period(None, "period") raises TypeError.
+#
+#_validate_period — VALUE REJECTION
+#□ _validate_period(0, "period") raises ValueError ("must be >= 1").
+#□ _validate_period(-5, "period") raises ValueError.
+#
+#compute_ema — WARMUP
+#□ result = compute_ema(pd.Series(range(30), dtype=float), period=21)
+#  result.iloc[0:20].isna().all() == True   (indices 0–19 are NaN)
+#  pd.isna(result.iloc[20]) == False        (first valid value at index 20)
+#
+#compute_ema — CORRECTNESS (manual pre-calculation, period=3, alpha=0.5)
+#  series = pd.Series([100.0, 102.0, 101.0, 103.0, 105.0])
+#  Internal EMA (before min_periods masking):
+#    EMA[0] = 100.0
+#    EMA[1] = 0.5 * 102.0 + 0.5 * 100.0 = 101.0
+#    EMA[2] = 0.5 * 101.0 + 0.5 * 101.0 = 101.0  ← first valid (index 2)
+#    EMA[3] = 0.5 * 103.0 + 0.5 * 101.0 = 102.0
+#    EMA[4] = 0.5 * 105.0 + 0.5 * 102.0 = 103.5
+#□ result.iloc[0] is NaN
+#□ result.iloc[1] is NaN
+#□ result.iloc[2] == 101.0
+#□ result.iloc[3] == 102.0
+#□ result.iloc[4] == 103.5
+#□ result.name == "ema_3"
+#
+#compute_ema — LOOKAHEAD PROPERTY
+#□ series = pd.Series(range(20), dtype=float)
+#  full = compute_ema(series, 5)
+#  partial = compute_ema(series.iloc[:10], 5)
+#  full.iloc[9] == partial.iloc[9]
+#  (Future bars do not change past EMA values — no lookahead in the formula.)
+#
+#compute_sma — WARMUP AND CORRECTNESS
+#□ result = compute_sma(pd.Series(range(205), dtype=float), period=200)
+#  result.iloc[0:199].isna().all() == True
+#  pd.isna(result.iloc[199]) == False
+#  result.iloc[199] == sum(range(0, 200)) / 200 == 99.5
+#□ result.name == "sma_200"
+#
+#compute_ema_slope — PRE-CALCULATED EXPECTED VALUES
+#  ema = pd.Series([float("nan"), float("nan"), 100.0, 101.0, 102.0, 101.5])
+#  slope = compute_ema_slope(ema, lookback_bars=2)
+#
+#  Index | ema[i] | shifted[i]=ema[i-2] | not_computable | expected
+#  ──────┼────────┼─────────────────────┼────────────────┼─────────
+#    0   | NaN    | NaN                 | True           | pd.NA
+#    1   | NaN    | NaN                 | True           | pd.NA
+#    2   | 100.0  | ema[0]=NaN          | True           | pd.NA
+#    3   | 101.0  | ema[1]=NaN          | True           | pd.NA
+#    4   | 102.0  | ema[2]=100.0        | False          | True  (102.0 > 100.0)
+#    5   | 101.5  | ema[3]=101.0        | False          | True  (101.5 > 101.0)
+#
+#□ pd.isna(slope.iloc[0]) == True
+#□ pd.isna(slope.iloc[1]) == True
+#□ pd.isna(slope.iloc[2]) == True
+#□ pd.isna(slope.iloc[3]) == True
+#□ slope.iloc[4] == True
+#□ slope.iloc[5] == True
+#
+#compute_ema_slope — FLAT EMA RETURNS FALSE (not pd.NA)
+#  ema_flat = pd.Series([float("nan"), float("nan"), 100.0, 100.0, 100.0])
+#  slope_flat = compute_ema_slope(ema_flat, lookback_bars=2)
+#  shifted[4] = ema_flat[2] = 100.0
+#□ slope_flat.iloc[4] == False    (100.0 > 100.0 is False — flat, not rising)
+#□ pd.isna(slope_flat.iloc[4]) == False
+#
+#compute_ema_slope — pd.NA IS NOT False
+#□ slope = compute_ema_slope(
+#    pd.Series([float("nan"), float("nan"), 100.0, 101.0]), lookback_bars=2)
+#  assert slope.iloc[2] is pd.NA     (not False, not float NaN)
+#
+#compute_ema_slope — DTYPE
+#□ slope.dtype == object
+#□ type(slope.iloc[4]) == bool     (valid positions are Python booleans)
+#□ slope.iloc[2] is pd.NA          (invalid positions are pd.NA)
+#
+#NO SIDE EFFECTS
+#□ Original Series passed to compute_ema, compute_sma, compute_ema_slope
+#  is unmodified after each call (verify .values or .equals before/after).

@@ -701,141 +701,141 @@ def _estimate_years_in_backtest(closed_df: pd.DataFrame) -> float:
 
     except Exception:
         return float("nan")
-```
+#```
 
----
+#---
 
-**F. Key Design Decisions and Assumptions**
-
-**`TradeRecord` is not frozen.** The engine fills exit fields progressively: a trade is created at entry with entry fields set, and exit fields are `None`. A frozen dataclass would require all fields at construction time, forcing the engine to create a new `TradeRecord` at exit — losing the reference the engine holds. The mutable design matches the real access pattern and is explicitly documented.
-
-**`close_trade` is a standalone function, not a method.** If it were a `TradeRecord` method, `accounting/trades.py` would need to import `BacktestParams` directly to access fee rates, creating a config dependency. Instead, fee parameters are passed explicitly at each call site (the engine). This keeps `accounting/trades.py` self-contained.
-
-**`profit_factor_flag` is a string field in the summary dict.** A bare `float('inf')` for profit factor is easy to misinterpret (excellent result vs data problem). The explicit flag string `'NO_LOSSES_INF'` forces diagnostic code to acknowledge the edge case rather than treat it as a superior result.
-
-**Max drawdown is in R units, not percentage.** The harness uses normalized position size = 1.0 and does not simulate compounded equity. R-based drawdown is the consistent unit across all strategies and all assets without requiring dollar-sizing assumptions.
-
-**`_estimate_years_in_backtest` is defensive.** It wraps the timestamp computation in a broad `except Exception` because timestamp column types may be inconsistent (strings, timezone-naive datetimes) in synthetic test data. For real data from `ValidatedOHLCV`, this function will always succeed.
-
----
-
-**G. Verification Checklist Before Proceeding to Step 9**
-```
-IMPORT
-□ python -c "from accounting.trades import TradeRecord, build_trade_log,
-             compute_summary_stats, close_trade" — no errors.
-□ grep for strategy/engine/detector/diagnostic imports → zero matches.
-
-TradeRecord CONSTRUCTION
-□ Valid LONG trade constructs without error.
-  TradeRecord(trade_id=1, strategy='L2_MVS', mode='MVS_FULL',
-              direction='LONG', entry_bar_index=100,
-              entry_timestamp=<datetime>, entry_price=100.0,
-              stop_price=97.0, target_price=106.0,
-              stop_distance=3.0, target_distance=6.0,
-              planned_r_ratio=2.0, regime='STRONG_BULL')
-□ direction='INVALID' raises TradeAccountingError with "LONG or SHORT".
-□ stop_distance=0.0 raises TradeAccountingError with "positive".
-□ stop_distance=-1.0 raises TradeAccountingError with "positive".
-□ target_distance=0.0 raises TradeAccountingError with "positive".
-□ is_closed == False on a freshly constructed TradeRecord.
-□ duration_bars is None before close_trade is called.
-
-SIGN CONVENTIONS — LONG
-□ entry=100, exit=106 (target hit):
-  gross_pnl = (106-100)*1.0 = 6.0
-  r_gross = 6.0 / 3.0 = +2.0
-□ entry=100, exit=97 (stop hit):
-  gross_pnl = (97-100)*1.0 = -3.0
-  r_gross = -3.0 / 3.0 = -1.0
-
-SIGN CONVENTIONS — SHORT
-□ Build SHORT trade: entry=100, stop=103, target=94.
-  stop_distance=3.0, target_distance=6.0.
-□ exit=94 (target hit):
-  gross_pnl = (100-94)*1.0 = +6.0
-  r_gross = 6.0 / 3.0 = +2.0
-□ exit=103 (stop hit):
-  gross_pnl = (100-103)*1.0 = -3.0
-  r_gross = -3.0 / 3.0 = -1.0
-
-FEES
-□ entry=100.0, exit=106.0, size=1.0, fee_rate=0.0005:
-  fee_entry = 100.0 * 1.0 * 0.0005 = 0.05
-  fee_exit  = 106.0 * 1.0 * 0.0005 = 0.053
-  total_fee = 0.103
-□ fee_in_r = 0.103 / 3.0 ≈ 0.03433
-
-NET R
-□ gross_pnl=6.0, total_fee=0.103, stop_distance=3.0:
-  net_pnl = 6.0 - 0.103 = 5.897
-  r_net = 5.897 / 3.0 ≈ 1.9657
-  r_net == r_gross - fee_in_r ≈ 2.0 - 0.03433 ≈ 1.9657 ✓
-
-close_trade — FILLS ALL EXIT FIELDS
-□ Call close_trade on an open LONG trade.
-  After call: is_closed == True, all exit fields are non-None.
-  r_multiple_net ≈ r_multiple_gross - fee_in_r (verify numerically).
-□ Calling close_trade twice on the same trade raises TradeAccountingError.
-
-duration_bars
-□ entry_bar_index=100, exit_bar_index=115:
-  duration_bars == 15.
-
-build_trade_log — EMPTY INPUT
-□ build_trade_log([]) returns a DataFrame with 0 rows and
-  correct columns (from _trade_record_columns()).
-
-build_trade_log — POPULATED
-□ Three TradeRecord objects (mixed open/closed) → DataFrame with 3 rows.
-  Column count == len(_trade_record_columns()).
-  Open trade row has None/NaN in exit fields.
-  Closed trade rows have float values in r_multiple_net.
-
-compute_summary_stats — EMPTY LOG
-□ compute_summary_stats(pd.DataFrame(columns=_trade_record_columns()))
-  returns dict with total_trades=0, all numeric metrics NaN or 0.
-
-compute_summary_stats — BASIC CORRECTNESS
-□ 4 trades: net_r = [+2.0, -1.0, +1.5, -1.0]
-  win_count=2, loss_count=2, win_rate=0.5
-  avg_win_r = mean(2.0, 1.5) = 1.75
-  avg_loss_r = mean(1.0, 1.0) = 1.0  (abs of losses)
-  profit_factor = (2.0+1.5) / (1.0+1.0) = 3.5/2.0 = 1.75
-  expectancy = mean(2.0,-1.0,1.5,-1.0) = 1.5/4 = 0.375
-  total_net_r = 1.5
-  profit_factor_flag == 'NORMAL'
-
-compute_summary_stats — PROFIT FACTOR EDGE CASES
-□ All wins: profit_factor == float('inf'),
-  profit_factor_flag == 'NO_LOSSES_INF'.
-□ All losses: profit_factor == 0.0,
-  profit_factor_flag == 'NO_WINS_ZERO'.
-□ math.isinf(result['profit_factor']) is True for all-win case.
-
-compute_summary_stats — MAX DRAWDOWN
-□ net_r = [+2.0, +1.0, -3.0, -2.0, +4.0]
-  cumulative = [2.0, 3.0, 0.0, -2.0, 2.0]
-  rolling_peak = [2.0, 3.0, 3.0,  3.0, 3.0]
-  drawdown =     [0.0, 0.0,-3.0, -5.0,-1.0]
-  max_drawdown_r = -5.0
-□ result['max_drawdown_r'] == -5.0
-
-compute_longest_losing_streak
-□ [+1, -1, -1, +1, -1, -1, -1, +1] → streak = 3
-□ [+1, +1, +1] → streak = 0
-□ [-1, -1, -1] → streak = 3
-□ [] → streak = 0
-□ [0.0, +1, -1] → streak = 1 (0.0 counts as loss)
-□ [-1.0, 0.0, -0.5] → streak = 3 (all <= 0)
-
-OPEN-AT-END EXCLUSION
-□ Trade log with 3 closed + 1 open trade:
-  closed_trades == 3, open_at_end_count == 1
-  total_trades == 4
-  All metrics computed from the 3 closed trades only.
-
-avg_trade_duration_hrs
-□ closed trades with bar indices (entry=100, exit=112) and (entry=200, exit=208):
-  durations = [12, 8], mean = 10 bars
-  avg_trade_duration_hrs = 10 * 4 = 40 hours (with bar_duration_hours=4)
+#**F. Key Design Decisions and Assumptions**
+#
+#**`TradeRecord` is not frozen.** The engine fills exit fields progressively: a trade is created at entry with entry fields set, and exit fields are `None`. A frozen dataclass would require all fields at construction time, forcing the engine to create a new `TradeRecord` at exit — losing the reference the engine holds. The mutable design matches the real access pattern and is explicitly documented.
+#
+#**`close_trade` is a standalone function, not a method.** If it were a `TradeRecord` method, `accounting/trades.py` would need to import `BacktestParams` directly to access fee rates, creating a config dependency. Instead, fee parameters are passed explicitly at each call site (the engine). This keeps `accounting/trades.py` self-contained.
+#
+#**`profit_factor_flag` is a string field in the summary dict.** A bare `float('inf')` for profit factor is easy to misinterpret (excellent result vs data problem). The explicit flag string `'NO_LOSSES_INF'` forces diagnostic code to acknowledge the edge case rather than treat it as a superior result.
+#
+#**Max drawdown is in R units, not percentage.** The harness uses normalized position size = 1.0 and does not simulate compounded equity. R-based drawdown is the consistent unit across all strategies and all assets without requiring dollar-sizing assumptions.
+#
+#**`_estimate_years_in_backtest` is defensive.** It wraps the timestamp computation in a broad `except Exception` because timestamp column types may be inconsistent (strings, timezone-naive datetimes) in synthetic test data. For real data from `ValidatedOHLCV`, this function will always succeed.
+#
+#---
+#
+#**G. Verification Checklist Before Proceeding to Step 9**
+#```
+#IMPORT
+#□ python -c "from accounting.trades import TradeRecord, build_trade_log,
+#             compute_summary_stats, close_trade" — no errors.
+#□ grep for strategy/engine/detector/diagnostic imports → zero matches.
+#
+#TradeRecord CONSTRUCTION
+#□ Valid LONG trade constructs without error.
+#  TradeRecord(trade_id=1, strategy='L2_MVS', mode='MVS_FULL',
+#              direction='LONG', entry_bar_index=100,
+#              entry_timestamp=<datetime>, entry_price=100.0,
+#              stop_price=97.0, target_price=106.0,
+#              stop_distance=3.0, target_distance=6.0,
+#              planned_r_ratio=2.0, regime='STRONG_BULL')
+#□ direction='INVALID' raises TradeAccountingError with "LONG or SHORT".
+#□ stop_distance=0.0 raises TradeAccountingError with "positive".
+#□ stop_distance=-1.0 raises TradeAccountingError with "positive".
+#□ target_distance=0.0 raises TradeAccountingError with "positive".
+#□ is_closed == False on a freshly constructed TradeRecord.
+#□ duration_bars is None before close_trade is called.
+#
+#SIGN CONVENTIONS — LONG
+#□ entry=100, exit=106 (target hit):
+#  gross_pnl = (106-100)*1.0 = 6.0
+#  r_gross = 6.0 / 3.0 = +2.0
+#□ entry=100, exit=97 (stop hit):
+#  gross_pnl = (97-100)*1.0 = -3.0
+#  r_gross = -3.0 / 3.0 = -1.0
+#
+#SIGN CONVENTIONS — SHORT
+#□ Build SHORT trade: entry=100, stop=103, target=94.
+#  stop_distance=3.0, target_distance=6.0.
+#□ exit=94 (target hit):
+#  gross_pnl = (100-94)*1.0 = +6.0
+#  r_gross = 6.0 / 3.0 = +2.0
+#□ exit=103 (stop hit):
+#  gross_pnl = (100-103)*1.0 = -3.0
+#  r_gross = -3.0 / 3.0 = -1.0
+#
+#FEES
+#□ entry=100.0, exit=106.0, size=1.0, fee_rate=0.0005:
+#  fee_entry = 100.0 * 1.0 * 0.0005 = 0.05
+#  fee_exit  = 106.0 * 1.0 * 0.0005 = 0.053
+#  total_fee = 0.103
+#□ fee_in_r = 0.103 / 3.0 ≈ 0.03433
+#
+#NET R
+#□ gross_pnl=6.0, total_fee=0.103, stop_distance=3.0:
+#  net_pnl = 6.0 - 0.103 = 5.897
+#  r_net = 5.897 / 3.0 ≈ 1.9657
+#  r_net == r_gross - fee_in_r ≈ 2.0 - 0.03433 ≈ 1.9657 ✓
+#
+#close_trade — FILLS ALL EXIT FIELDS
+#□ Call close_trade on an open LONG trade.
+#  After call: is_closed == True, all exit fields are non-None.
+#  r_multiple_net ≈ r_multiple_gross - fee_in_r (verify numerically).
+#□ Calling close_trade twice on the same trade raises TradeAccountingError.
+#
+#duration_bars
+#□ entry_bar_index=100, exit_bar_index=115:
+#  duration_bars == 15.
+#
+#build_trade_log — EMPTY INPUT
+#□ build_trade_log([]) returns a DataFrame with 0 rows and
+#  correct columns (from _trade_record_columns()).
+#
+#build_trade_log — POPULATED
+#□ Three TradeRecord objects (mixed open/closed) → DataFrame with 3 rows.
+#  Column count == len(_trade_record_columns()).
+#  Open trade row has None/NaN in exit fields.
+#  Closed trade rows have float values in r_multiple_net.
+#
+#compute_summary_stats — EMPTY LOG
+#□ compute_summary_stats(pd.DataFrame(columns=_trade_record_columns()))
+#  returns dict with total_trades=0, all numeric metrics NaN or 0.
+#
+#compute_summary_stats — BASIC CORRECTNESS
+#□ 4 trades: net_r = [+2.0, -1.0, +1.5, -1.0]
+#  win_count=2, loss_count=2, win_rate=0.5
+#  avg_win_r = mean(2.0, 1.5) = 1.75
+#  avg_loss_r = mean(1.0, 1.0) = 1.0  (abs of losses)
+#  profit_factor = (2.0+1.5) / (1.0+1.0) = 3.5/2.0 = 1.75
+#  expectancy = mean(2.0,-1.0,1.5,-1.0) = 1.5/4 = 0.375
+#  total_net_r = 1.5
+#  profit_factor_flag == 'NORMAL'
+#
+#compute_summary_stats — PROFIT FACTOR EDGE CASES
+#□ All wins: profit_factor == float('inf'),
+#  profit_factor_flag == 'NO_LOSSES_INF'.
+#□ All losses: profit_factor == 0.0,
+#  profit_factor_flag == 'NO_WINS_ZERO'.
+#□ math.isinf(result['profit_factor']) is True for all-win case.
+#
+#compute_summary_stats — MAX DRAWDOWN
+#□ net_r = [+2.0, +1.0, -3.0, -2.0, +4.0]
+#  cumulative = [2.0, 3.0, 0.0, -2.0, 2.0]
+#  rolling_peak = [2.0, 3.0, 3.0,  3.0, 3.0]
+#  drawdown =     [0.0, 0.0,-3.0, -5.0,-1.0]
+#  max_drawdown_r = -5.0
+#□ result['max_drawdown_r'] == -5.0
+#
+#compute_longest_losing_streak
+#□ [+1, -1, -1, +1, -1, -1, -1, +1] → streak = 3
+#□ [+1, +1, +1] → streak = 0
+#□ [-1, -1, -1] → streak = 3
+#□ [] → streak = 0
+#□ [0.0, +1, -1] → streak = 1 (0.0 counts as loss)
+#□ [-1.0, 0.0, -0.5] → streak = 3 (all <= 0)
+#
+#OPEN-AT-END EXCLUSION
+#□ Trade log with 3 closed + 1 open trade:
+#  closed_trades == 3, open_at_end_count == 1
+#  total_trades == 4
+#  All metrics computed from the 3 closed trades only.
+#
+#avg_trade_duration_hrs
+#□ closed trades with bar indices (entry=100, exit=112) and (entry=200, exit=208):
+#  durations = [12, 8], mean = 10 bars
+#  avg_trade_duration_hrs = 10 * 4 = 40 hours (with bar_duration_hours=4)

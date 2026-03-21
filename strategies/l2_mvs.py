@@ -930,79 +930,79 @@ L2_STRATEGY_CONVENTIONS: dict[str, str] = {
         "Entry is at bar i close. No bar i+1 data used in any single-bar mode."
     ),
 }
-```
-
----
-
-**C. Verification Checklist**
-```
-IMPORT CLEANLINESS
-□ "import pandas as pd" appears exactly once, at module level.
-□ No "import pandas" or "from pandas" inside any function or method.
-□ _PANDAS_NA = pd.NA is defined at module level, after the import.
-□ grep for "import pandas" inside any def or class body → zero matches.
-
-pd.NA GUARD — USES MODULE-LEVEL SENTINEL
-□ Constructing L2Indicators(ema_slope_positive=pd.NA) raises ValueError
-  with "pd.NA" in the message.
-□ Constructing L2Indicators(ema_slope_positive=None) passes without error.
-□ Constructing L2Indicators(ema_slope_positive=True) passes without error.
-□ The guard uses `is _PANDAS_NA` (identity check), not == comparison.
-
-RANDOM_MACRO_MATCHED vs MACRO_ONLY IDENTITY DOCUMENTED
-□ L2SignalMode docstring contains explicit statement that RANDOM_MACRO_MATCHED
-  and MACRO_ONLY are "behaviorally identical in this file by design".
-□ evaluate_l2_signal docstring contains the "NOTE ON RANDOM_MACRO_MATCHED vs
-  MACRO_ONLY" section explaining the rationale.
-□ _MACRO_FILTER_MODES contains both L2SignalMode.RANDOM_MACRO_MATCHED and
-  L2SignalMode.MACRO_ONLY.
-□ L2_STRATEGY_CONVENTIONS["random_macro_matched_vs_macro_only"] is a
-  non-empty string.
-
-BEHAVIORAL IDENTITY (runtime confirmation)
-□ Given identical bar and indicator inputs where macro filter passes:
-  result_rmm = evaluate_l2_signal(bar, indicators, regime,
-                                  L2SignalMode.RANDOM_MACRO_MATCHED, params)
-  result_mo  = evaluate_l2_signal(bar, indicators, regime,
-                                  L2SignalMode.MACRO_ONLY, params)
-  Both produce the same signal (or both reject with the same reason).
-  result_rmm.signal.entry_price == result_mo.signal.entry_price (when both fire).
-  result_rmm.signal.stop_price  == result_mo.signal.stop_price.
-
-FILTER_REACHED LABELING — STOP_VALIDATION
-□ Construct a scenario where stop >= entry after computation.
-  Example: entry=100, atr=70, entry-anchored stop = 100 - 1.5*70 = -5 → ok.
-  Better: use EMA-anchored stop with large ATR:
-    ema=100, atr=80, stop=100*(1-0.003)-1.5*80 = 99.7-120 = -20.3 → ok (below entry).
-  To trigger the guard: stop must be >= entry. This requires ATR=0 or negative,
-  or a degenerate setup. Construct directly via _build_signal() with
-  stop_price=105 and entry=100.
-  result = _build_signal(bar, indicators, regime, L2SignalMode.MVS_FULL,
-                         stop_price=105.0, target_price=106.0, ...)
-  result.signal is None
-  result.rejection_reason == REJECTION_INVALID_STOP
-  result.filter_reached == "STOP_VALIDATION"   ← NOT "SIGNAL_FIRED"
-
-FILTER_REACHED LABELING — SIGNAL_FIRED ONLY ON SUCCESS
-□ A successful signal always has filter_reached == "SIGNAL_FIRED".
-□ No rejection path produces filter_reached == "SIGNAL_FIRED".
-□ Scan all return statements in evaluate_l2_signal and _build_signal:
-  grep -n '"SIGNAL_FIRED"' strategies/l2_mvs.py
-  All occurrences are either: (a) in SIGNAL_FIRED constant definition,
-  (b) in signal_reason=SIGNAL_FIRED on a valid signal, or
-  (c) in filter_reached="SIGNAL_FIRED" when signal is not None.
-  Zero occurrences where filter_reached="SIGNAL_FIRED" and signal is None.
-
-NEXTBAR — STOP_VALIDATION LABEL CONSISTENT
-□ In evaluate_l2_signal_nextbar, when stop_price >= entry_price after
-  confirmation passes: filter_reached == "STOP_VALIDATION" (not "SIGNAL_FIRED").
-
-L2EvaluationResult DOCSTRING
-□ L2EvaluationResult docstring lists 'STOP_VALIDATION' as a valid
-  filter_reached value with correct description.
-□ 'SIGNAL_FIRED' and 'STOP_VALIDATION' are listed as distinct values
-  with mutually exclusive conditions.
-
-ALL PRIOR BEHAVIOR UNCHANGED
-□ All verification items from the original STEP 10 checklist still pass
-  (RANDOM_ALL_BARS, TOUCH_ONLY, MVS_FULL, NEXTBAR confirmation chain, etc.).
+#```
+#
+#---
+#
+#**C. Verification Checklist**
+#```
+#IMPORT CLEANLINESS
+#□ "import pandas as pd" appears exactly once, at module level.
+#□ No "import pandas" or "from pandas" inside any function or method.
+#□ _PANDAS_NA = pd.NA is defined at module level, after the import.
+#□ grep for "import pandas" inside any def or class body → zero matches.
+#
+#pd.NA GUARD — USES MODULE-LEVEL SENTINEL
+#□ Constructing L2Indicators(ema_slope_positive=pd.NA) raises ValueError
+#  with "pd.NA" in the message.
+#□ Constructing L2Indicators(ema_slope_positive=None) passes without error.
+#□ Constructing L2Indicators(ema_slope_positive=True) passes without error.
+#□ The guard uses `is _PANDAS_NA` (identity check), not == comparison.
+#
+#RANDOM_MACRO_MATCHED vs MACRO_ONLY IDENTITY DOCUMENTED
+#□ L2SignalMode docstring contains explicit statement that RANDOM_MACRO_MATCHED
+#  and MACRO_ONLY are "behaviorally identical in this file by design".
+#□ evaluate_l2_signal docstring contains the "NOTE ON RANDOM_MACRO_MATCHED vs
+#  MACRO_ONLY" section explaining the rationale.
+#□ _MACRO_FILTER_MODES contains both L2SignalMode.RANDOM_MACRO_MATCHED and
+#  L2SignalMode.MACRO_ONLY.
+#□ L2_STRATEGY_CONVENTIONS["random_macro_matched_vs_macro_only"] is a
+#  non-empty string.
+#
+#BEHAVIORAL IDENTITY (runtime confirmation)
+#□ Given identical bar and indicator inputs where macro filter passes:
+#  result_rmm = evaluate_l2_signal(bar, indicators, regime,
+#                                  L2SignalMode.RANDOM_MACRO_MATCHED, params)
+#  result_mo  = evaluate_l2_signal(bar, indicators, regime,
+#                                  L2SignalMode.MACRO_ONLY, params)
+#  Both produce the same signal (or both reject with the same reason).
+#  result_rmm.signal.entry_price == result_mo.signal.entry_price (when both fire).
+#  result_rmm.signal.stop_price  == result_mo.signal.stop_price.
+#
+#FILTER_REACHED LABELING — STOP_VALIDATION
+#□ Construct a scenario where stop >= entry after computation.
+#  Example: entry=100, atr=70, entry-anchored stop = 100 - 1.5*70 = -5 → ok.
+#  Better: use EMA-anchored stop with large ATR:
+#    ema=100, atr=80, stop=100*(1-0.003)-1.5*80 = 99.7-120 = -20.3 → ok (below entry).
+#  To trigger the guard: stop must be >= entry. This requires ATR=0 or negative,
+#  or a degenerate setup. Construct directly via _build_signal() with
+#  stop_price=105 and entry=100.
+#  result = _build_signal(bar, indicators, regime, L2SignalMode.MVS_FULL,
+#                         stop_price=105.0, target_price=106.0, ...)
+#  result.signal is None
+#  result.rejection_reason == REJECTION_INVALID_STOP
+#  result.filter_reached == "STOP_VALIDATION"   ← NOT "SIGNAL_FIRED"
+#
+#FILTER_REACHED LABELING — SIGNAL_FIRED ONLY ON SUCCESS
+#□ A successful signal always has filter_reached == "SIGNAL_FIRED".
+#□ No rejection path produces filter_reached == "SIGNAL_FIRED".
+#□ Scan all return statements in evaluate_l2_signal and _build_signal:
+#  grep -n '"SIGNAL_FIRED"' strategies/l2_mvs.py
+#  All occurrences are either: (a) in SIGNAL_FIRED constant definition,
+#  (b) in signal_reason=SIGNAL_FIRED on a valid signal, or
+#  (c) in filter_reached="SIGNAL_FIRED" when signal is not None.
+#  Zero occurrences where filter_reached="SIGNAL_FIRED" and signal is None.
+#
+#NEXTBAR — STOP_VALIDATION LABEL CONSISTENT
+#□ In evaluate_l2_signal_nextbar, when stop_price >= entry_price after
+#  confirmation passes: filter_reached == "STOP_VALIDATION" (not "SIGNAL_FIRED").
+#
+#L2EvaluationResult DOCSTRING
+#□ L2EvaluationResult docstring lists 'STOP_VALIDATION' as a valid
+#  filter_reached value with correct description.
+#□ 'SIGNAL_FIRED' and 'STOP_VALIDATION' are listed as distinct values
+#  with mutually exclusive conditions.
+#
+#ALL PRIOR BEHAVIOR UNCHANGED
+#□ All verification items from the original STEP 10 checklist still pass
+#  (RANDOM_ALL_BARS, TOUCH_ONLY, MVS_FULL, NEXTBAR confirmation chain, etc.).

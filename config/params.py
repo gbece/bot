@@ -556,35 +556,35 @@ def load_params_from_json(json_path: Path) -> dict:
 # In production runs, always instantiate ResearchParams() explicitly
 # to ensure a fresh run_id is generated.
 DEFAULT_PARAMS = ResearchParams()
-```
-
----
-
-**F. Key Design Decisions and Assumptions**
-
-**`frozen=True` on all dataclasses.** This prevents any module from accidentally mutating parameters during a run. If code attempts `params.l2.ema_period = 10`, Python raises `FrozenInstanceError` immediately. This enforces parameter immutability structurally, not by convention.
-
-**All parameters in one file.** The alternative — spreading parameters across individual strategy files — creates the risk of hidden defaults. If `l2_mvs.py` defines `EMA_PERIOD = 21` locally, a future developer might change it there without updating the audit trail. Having one file means there is one place to check.
-
-**`freeze_params_to_json` raises on existing file.** This prevents a second run from silently overwriting the first run's parameter record. Each run must have a unique `run_id` (generated from the current timestamp). If two runs collide (started in the same second), the second will fail explicitly.
-
-**`ResearchParams` uses `field(default_factory=...)`.** Because frozen dataclasses cannot use mutable defaults, and because sub-dataclasses are technically mutable objects at the class level, `field(default_factory=...)` is required to create fresh instances per `ResearchParams` instantiation.
-
-**`DEFAULT_PARAMS` at module level.** This is for test convenience only. Tests can import `DEFAULT_PARAMS` and access `DEFAULT_PARAMS.l2.ema_period` without constructing a full instance. It must not be used in backtest runs — each run instantiates its own `ResearchParams()` to get a fresh `run_id`.
-
-**Baseline stop anchor documented explicitly.** The baselines anchor their stop to entry price, not to EMA, because there is no EMA signal in baseline mode. This difference is documented in `BaselineParams` to prevent a silent discrepancy between baseline and MVS stop logic.
-
----
-
-**G. Verification Checklist Before Proceeding to Step 2**
-```
-□ File imports cleanly: `python -c "from config.params import DEFAULT_PARAMS; print(DEFAULT_PARAMS.run_id)"`
-□ All dataclasses are frozen: attempt `DEFAULT_PARAMS.l2.ema_period = 99` → FrozenInstanceError raised
-□ freeze_params_to_json writes a valid JSON file to a temp path
-□ freeze_params_to_json raises ValueError if called twice to the same path
-□ load_params_from_json recovers the same values that were written
-□ DEFAULT_PARAMS.l2.confirmation_mode == "SAME_BAR"
-□ DEFAULT_PARAMS.l2_nextbar_variant.confirmation_mode == "NEXT_BAR"
-□ DEFAULT_PARAMS.baselines.stop_atr_multiplier == DEFAULT_PARAMS.l2.stop_atr_multiplier
-□ DEFAULT_PARAMS.baselines.target_atr_multiplier == DEFAULT_PARAMS.l2.target_atr_multiplier
-□ No imports from any other harness module (only stdlib: json, dataclasses, datetime, pathlib)
+#```
+#
+#---
+#
+#**F. Key Design Decisions and Assumptions**
+#
+#**`frozen=True` on all dataclasses.** This prevents any module from accidentally mutating parameters during a run. If code attempts `params.l2.ema_period = 10`, Python raises `FrozenInstanceError` immediately. This enforces parameter immutability structurally, not by convention.
+#
+#**All parameters in one file.** The alternative — spreading parameters across individual strategy files — creates the risk of hidden defaults. If `l2_mvs.py` defines `EMA_PERIOD = 21` locally, a future developer might change it there without updating the audit trail. Having one file means there is one place to check.
+#
+#**`freeze_params_to_json` raises on existing file.** This prevents a second run from silently overwriting the first run's parameter record. Each run must have a unique `run_id` (generated from the current timestamp). If two runs collide (started in the same second), the second will fail explicitly.
+#
+#**`ResearchParams` uses `field(default_factory=...)`.** Because frozen dataclasses cannot use mutable defaults, and because sub-dataclasses are technically mutable objects at the class level, `field(default_factory=...)` is required to create fresh instances per `ResearchParams` instantiation.
+#
+#**`DEFAULT_PARAMS` at module level.** This is for test convenience only. Tests can import `DEFAULT_PARAMS` and access `DEFAULT_PARAMS.l2.ema_period` without constructing a full instance. It must not be used in backtest runs — each run instantiates its own `ResearchParams()` to get a fresh `run_id`.
+#
+#**Baseline stop anchor documented explicitly.** The baselines anchor their stop to entry price, not to EMA, because there is no EMA signal in baseline mode. This difference is documented in `BaselineParams` to prevent a silent discrepancy between baseline and MVS stop logic.
+#
+#---
+#
+#**G. Verification Checklist Before Proceeding to Step 2**
+#```
+#□ File imports cleanly: `python -c "from config.params import DEFAULT_PARAMS; print(DEFAULT_PARAMS.run_id)"`
+#□ All dataclasses are frozen: attempt `DEFAULT_PARAMS.l2.ema_period = 99` → FrozenInstanceError raised
+#□ freeze_params_to_json writes a valid JSON file to a temp path
+#□ freeze_params_to_json raises ValueError if called twice to the same path
+#□ load_params_from_json recovers the same values that were written
+#□ DEFAULT_PARAMS.l2.confirmation_mode == "SAME_BAR"
+#□ DEFAULT_PARAMS.l2_nextbar_variant.confirmation_mode == "NEXT_BAR"
+#□ DEFAULT_PARAMS.baselines.stop_atr_multiplier == DEFAULT_PARAMS.l2.stop_atr_multiplier
+#□ DEFAULT_PARAMS.baselines.target_atr_multiplier == DEFAULT_PARAMS.l2.target_atr_multiplier
+#□ No imports from any other harness module (only stdlib: json, dataclasses, datetime, pathlib)

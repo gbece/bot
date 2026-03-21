@@ -405,110 +405,110 @@ REGIME_CONVENTIONS: dict[str, str] = {
         "All earlier bars are labeled UNDEFINED."
     ),
 }
-```
-
----
-
-**F. Key Design Decisions and Assumptions**
-
-**`np.select` for first-match-wins.** The alternative is a chain of `pd.Series.where` calls in reverse order. `np.select` expresses the intent more directly — the conditions list and choices list read in the exact order of the frozen rules. The one dependency it adds is `numpy`, which is already a transitive dependency of pandas and is used throughout the harness.
-
-**NaN comparisons produce `False`, not exceptions or `NaN`.** This is pandas behavior. It means warmup-period bars fail all conditions silently and fall to `TRANSITION` before the `UNDEFINED` override. The final result is indistinguishable from an explicit NaN pre-check, but the mechanism depends on this pandas behavior. It is documented explicitly.
-
-**`vol_sma` uses standard `compute_sma` (includes current bar).** This is the correct type of SMA for a normalization baseline. The spec describes `VOL_ratio = Current ATR_14_D / SMA(ATR_14_D, 60)` as a ratio of current ATR to a smoothed ATR baseline, not as a comparison to prior-only values. Using the volume.py approach (shifted window) would artificially inflate VOL_ratio at any point where ATR[i] is above the prior average — which is exactly what we want to detect, but the denominator would be off by one bar, making the threshold slightly inconsistent.
-
-**`_atr_pct` is prefixed with underscore.** It is computed per spec but not used in any rule. The underscore signals it is an internal intermediate that exists for completeness only.
-
-**Output index is `DatetimeIndex`, not `RangeIndex`.** This is the only correct choice for a Series that will be passed to `data/align.py`. `align_regime_labels` validates that its input has a `DatetimeIndex`. Returning a `RangeIndex`-indexed Series would require the caller to convert it, which is a hidden contract that would be easy to miss.
-
----
-
-**G. Verification Checklist Before Proceeding to Step 8**
-```
-IMPORT
-□ python -c "from indicators.regime import compute_regime_labels,
-             REGIME_STRONG_BULL, REGIME_UNDEFINED, ALL_REGIME_LABELS"
-  — no errors.
-□ Only these three external imports exist in the file:
-    from config.params import RegimeParams
-    from indicators.trend import compute_sma
-    from indicators.volatility import compute_atr
-  grep for other harness imports → zero matches.
-
-VALIDATION
-□ Empty DataFrame raises RegimeInputError with "empty" in message.
-□ DataFrame missing 'close' column raises RegimeInputError listing 'close'.
-□ DataFrame with 'close' as string dtype raises RegimeInputError
-  mentioning 'close' and "numeric".
-□ DataFrame with timezone-naive 'timestamp' raises RegimeTimezoneError.
-□ DataFrame with Europe/London 'timestamp' raises RegimeTimezoneError.
-□ Valid DataFrame with UTC timestamps and required columns passes
-  validation without raising.
-
-OUTPUT INDEX TYPE
-□ result.index is a pd.DatetimeIndex (not RangeIndex).
-□ result.index.tz is not None and str(result.index.tz) in ("UTC","utc","Etc/UTC").
-□ len(result) == len(btc_daily_df).
-□ result.name == "regime".
-
-OUTPUT VALUES
-□ result.isin(ALL_REGIME_LABELS).all() == True
-  (no label value outside the defined set).
-
-UNDEFINED WARMUP
-□ A DataFrame with 250 daily rows (sufficient for sma_200 at index 199):
-  result.iloc[0:200].eq(REGIME_UNDEFINED).all() == True
-  (first 200 bars are UNDEFINED due to sma_200 warmup).
-  pd.isna(result.iloc[199]) == False  (value is 'UNDEFINED', not NaN).
-
-FIRST-MATCH-WINS — STRONG_BULL TAKES PRIORITY OVER HIGH_VOLATILITY
-□ Construct a bar where:
-    close > sma_200 * 1.05, close > sma_50, roc_20 > 0.10,
-    vol_ratio = 3.0  (>= 2.0 → would be HIGH_VOLATILITY if not first-match)
-  Expected label: STRONG_BULL (not HIGH_VOLATILITY).
-
-FIRST-MATCH-WINS — WEAK_BULL TAKES PRIORITY OVER HIGH_VOLATILITY
-□ Construct a bar where:
-    close > sma_200, roc_20 > -0.05 (WEAK_BULL conditions met),
-    vol_ratio = 2.5  (would be HIGH_VOLATILITY)
-  Expected label: WEAK_BULL (not HIGH_VOLATILITY).
-
-FIRST-MATCH-WINS — HIGH_VOLATILITY APPLIES WHEN BULL CONDITIONS FAIL
-□ Construct a bar where:
-    close < sma_200 (STRONG_BULL and WEAK_BULL both fail),
-    roc_20 = 0.0    (BEAR fails: roc_20 not < -0.05),
-    vol_ratio = 2.5 (>= threshold)
-  Expected label: HIGH_VOLATILITY.
-
-BEAR CLASSIFICATION
-□ Bar where close < sma_200 AND roc_20 < -0.05 AND vol_ratio < 2.0:
-  Expected label: BEAR.
-
-TRANSITION (DEFAULT)
-□ Bar where close < sma_200 AND roc_20 = -0.02 (not < -0.05) AND vol_ratio < 2.0:
-  (BEAR fails roc condition, HIGH_VOLATILITY fails vol condition)
-  Expected label: TRANSITION.
-
-UNDEFINED OVERRIDE
-□ A bar where sma_200 is NaN but all other indicators would produce WEAK_BULL:
-  Expected label: UNDEFINED (NaN override supersedes classification).
-□ A bar where vol_ratio is NaN but sma_200/sma_50/roc_20 are valid:
-  Expected label: UNDEFINED (vol_ratio.isna() triggers override).
-
-RESULT IS STRING, NOT NaN
-□ result.isna().any() == False
-  (All values are strings — NaN warmup bars get 'UNDEFINED', not float NaN).
-
-COMPLETE PIPELINE TEST
-□ Build a synthetic 300-row daily DataFrame with valid OHLCV data
-  spanning clear bull and bear periods.
-  Run compute_regime_labels(df, DEFAULT_PARAMS.regime).
-  Verify:
-    - First ~200 bars are all 'UNDEFINED'
-    - At least one of each non-UNDEFINED label appears
-    - Output index matches df['timestamp'] values
-    - Output is passable directly to align_regime_labels() without error
-
-REGIME_CONVENTIONS ACCESSIBLE
-□ from indicators.regime import REGIME_CONVENTIONS
-  REGIME_CONVENTIONS["classification_order"] is a non-empty string.
+#```
+#
+#---
+#
+#**F. Key Design Decisions and Assumptions**
+#
+#**`np.select` for first-match-wins.** The alternative is a chain of `pd.Series.where` calls in reverse order. `np.select` expresses the intent more directly — the conditions list and choices list read in the exact order of the frozen rules. The one dependency it adds is `numpy`, which is already a transitive dependency of pandas and is used throughout the harness.
+#
+#**NaN comparisons produce `False`, not exceptions or `NaN`.** This is pandas behavior. It means warmup-period bars fail all conditions silently and fall to `TRANSITION` before the `UNDEFINED` override. The final result is indistinguishable from an explicit NaN pre-check, but the mechanism depends on this pandas behavior. It is documented explicitly.
+#
+#**`vol_sma` uses standard `compute_sma` (includes current bar).** This is the correct type of SMA for a normalization baseline. The spec describes `VOL_ratio = Current ATR_14_D / SMA(ATR_14_D, 60)` as a ratio of current ATR to a smoothed ATR baseline, not as a comparison to prior-only values. Using the volume.py approach (shifted window) would artificially inflate VOL_ratio at any point where ATR[i] is above the prior average — which is exactly what we want to detect, but the denominator would be off by one bar, making the threshold slightly inconsistent.
+#
+#**`_atr_pct` is prefixed with underscore.** It is computed per spec but not used in any rule. The underscore signals it is an internal intermediate that exists for completeness only.
+#
+#**Output index is `DatetimeIndex`, not `RangeIndex`.** This is the only correct choice for a Series that will be passed to `data/align.py`. `align_regime_labels` validates that its input has a `DatetimeIndex`. Returning a `RangeIndex`-indexed Series would require the caller to convert it, which is a hidden contract that would be easy to miss.
+#
+#---
+#
+#**G. Verification Checklist Before Proceeding to Step 8**
+#```
+#IMPORT
+#□ python -c "from indicators.regime import compute_regime_labels,
+#             REGIME_STRONG_BULL, REGIME_UNDEFINED, ALL_REGIME_LABELS"
+#  — no errors.
+#□ Only these three external imports exist in the file:
+#    from config.params import RegimeParams
+#    from indicators.trend import compute_sma
+#    from indicators.volatility import compute_atr
+#  grep for other harness imports → zero matches.
+#
+#VALIDATION
+#□ Empty DataFrame raises RegimeInputError with "empty" in message.
+#□ DataFrame missing 'close' column raises RegimeInputError listing 'close'.
+#□ DataFrame with 'close' as string dtype raises RegimeInputError
+#  mentioning 'close' and "numeric".
+#□ DataFrame with timezone-naive 'timestamp' raises RegimeTimezoneError.
+#□ DataFrame with Europe/London 'timestamp' raises RegimeTimezoneError.
+#□ Valid DataFrame with UTC timestamps and required columns passes
+#  validation without raising.
+#
+#OUTPUT INDEX TYPE
+#□ result.index is a pd.DatetimeIndex (not RangeIndex).
+#□ result.index.tz is not None and str(result.index.tz) in ("UTC","utc","Etc/UTC").
+#□ len(result) == len(btc_daily_df).
+#□ result.name == "regime".
+#
+#OUTPUT VALUES
+#□ result.isin(ALL_REGIME_LABELS).all() == True
+#  (no label value outside the defined set).
+#
+#UNDEFINED WARMUP
+#□ A DataFrame with 250 daily rows (sufficient for sma_200 at index 199):
+#  result.iloc[0:200].eq(REGIME_UNDEFINED).all() == True
+#  (first 200 bars are UNDEFINED due to sma_200 warmup).
+#  pd.isna(result.iloc[199]) == False  (value is 'UNDEFINED', not NaN).
+#
+#FIRST-MATCH-WINS — STRONG_BULL TAKES PRIORITY OVER HIGH_VOLATILITY
+#□ Construct a bar where:
+#    close > sma_200 * 1.05, close > sma_50, roc_20 > 0.10,
+#    vol_ratio = 3.0  (>= 2.0 → would be HIGH_VOLATILITY if not first-match)
+#  Expected label: STRONG_BULL (not HIGH_VOLATILITY).
+#
+#FIRST-MATCH-WINS — WEAK_BULL TAKES PRIORITY OVER HIGH_VOLATILITY
+#□ Construct a bar where:
+#    close > sma_200, roc_20 > -0.05 (WEAK_BULL conditions met),
+#    vol_ratio = 2.5  (would be HIGH_VOLATILITY)
+#  Expected label: WEAK_BULL (not HIGH_VOLATILITY).
+#
+#FIRST-MATCH-WINS — HIGH_VOLATILITY APPLIES WHEN BULL CONDITIONS FAIL
+#□ Construct a bar where:
+#    close < sma_200 (STRONG_BULL and WEAK_BULL both fail),
+#    roc_20 = 0.0    (BEAR fails: roc_20 not < -0.05),
+#    vol_ratio = 2.5 (>= threshold)
+#  Expected label: HIGH_VOLATILITY.
+#
+#BEAR CLASSIFICATION
+#□ Bar where close < sma_200 AND roc_20 < -0.05 AND vol_ratio < 2.0:
+#  Expected label: BEAR.
+#
+#TRANSITION (DEFAULT)
+#□ Bar where close < sma_200 AND roc_20 = -0.02 (not < -0.05) AND vol_ratio < 2.0:
+#  (BEAR fails roc condition, HIGH_VOLATILITY fails vol condition)
+#  Expected label: TRANSITION.
+#
+#UNDEFINED OVERRIDE
+#□ A bar where sma_200 is NaN but all other indicators would produce WEAK_BULL:
+#  Expected label: UNDEFINED (NaN override supersedes classification).
+#□ A bar where vol_ratio is NaN but sma_200/sma_50/roc_20 are valid:
+#  Expected label: UNDEFINED (vol_ratio.isna() triggers override).
+#
+#RESULT IS STRING, NOT NaN
+#□ result.isna().any() == False
+#  (All values are strings — NaN warmup bars get 'UNDEFINED', not float NaN).
+#
+#COMPLETE PIPELINE TEST
+#□ Build a synthetic 300-row daily DataFrame with valid OHLCV data
+#  spanning clear bull and bear periods.
+#  Run compute_regime_labels(df, DEFAULT_PARAMS.regime).
+#  Verify:
+#    - First ~200 bars are all 'UNDEFINED'
+#    - At least one of each non-UNDEFINED label appears
+#    - Output index matches df['timestamp'] values
+#    - Output is passable directly to align_regime_labels() without error
+#
+#REGIME_CONVENTIONS ACCESSIBLE
+#□ from indicators.regime import REGIME_CONVENTIONS
+#  REGIME_CONVENTIONS["classification_order"] is a non-empty string.
